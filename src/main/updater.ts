@@ -9,7 +9,7 @@ import type { UpdateState } from '@shared/types'
 // - 그 밖(Windows zip, macOS 임시 서명): 스스로 바꿀 수 없으므로 새 릴리즈만 알아채고 릴리즈 페이지로 안내.
 //   macOS는 Squirrel.Mac이 서명을 검증하는데 임시 서명은 빌드마다 달라져 설치가 막힌다
 
-const REPO = 'when630/WHENTERMINAL'
+const REPO = 'when630/whenterminal'
 const FIRST_CHECK_MS = 15_000
 const CHECK_EVERY_MS = 4 * 60 * 60 * 1000
 

@@ -21,6 +21,7 @@ export type ActionId =
   | 'toggleSidebar'
   | 'addProject'
   | 'openSettings'
+  | 'services'
 
 export type ActionScope = 'system' | 'app'
 
@@ -42,6 +43,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'nextTab', label: 'Next tab', scope: 'app', default: 'Ctrl+Tab' },
   { id: 'prevTab', label: 'Previous tab', scope: 'app', default: 'Ctrl+Shift+Tab' },
   { id: 'renameTab', label: 'Rename tab', scope: 'app', default: '' },
+  { id: 'services', label: 'Services', scope: 'app', default: 'Ctrl+Shift+S' },
   { id: 'find', label: 'Find in terminal', scope: 'app', default: 'Ctrl+Shift+F' },
   { id: 'toggleMode', label: 'Dropdown ↔ window', scope: 'app', default: 'Ctrl+Alt+Enter' },
   { id: 'toggleSidebar', label: 'Show / hide sidebar', scope: 'app', default: 'Ctrl+Alt+B' },
@@ -96,6 +98,8 @@ export interface Settings {
   hideTaskbar: boolean
   /** 오래 돈 명령이 끝나면 알림 */
   notifyDone: boolean
+  /** 서비스가 오류 패턴에 걸리거나 CRASHED가 되면 알림 */
+  notifyServices: boolean
   /** 바꾼 키만 (빈 문자열이면 키 없음) */
   keymap: Partial<Keymap>
 }
@@ -111,6 +115,7 @@ export const DEFAULT_SETTINGS: Settings = {
   openAtLogin: false,
   hideTaskbar: false,
   notifyDone: true,
+  notifyServices: true,
   keymap: {},
 }
 

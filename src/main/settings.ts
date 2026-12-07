@@ -39,6 +39,7 @@ export function sanitize(raw: unknown): Settings {
     openAtLogin: bool('openAtLogin'),
     hideTaskbar: bool('hideTaskbar'),
     notifyDone: bool('notifyDone'),
+    notifyServices: bool('notifyServices'),
     keymap,
   }
 }

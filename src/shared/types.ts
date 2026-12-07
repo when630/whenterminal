@@ -11,8 +11,8 @@ export interface ShellOption {
   note: string
 }
 
-/** 탭 종류. M1은 셸만 (서비스·SSH는 M2·M3) */
-export type TabKind = 'shell'
+/** 탭 종류: 셸 하나, 또는 그 프로젝트의 서비스 목록(프로젝트마다 하나). SSH는 M3 */
+export type TabKind = 'shell' | 'services'
 
 export interface TabDef {
   id: string
@@ -23,6 +23,43 @@ export interface TabDef {
   shell?: TerminalShell
 }
 
+/** 늘 켜 두는 프로세스 하나의 정의 (앱 데이터에만 저장한다. 회사 저장소에 개인 파일을 두지 않게) */
+export interface ServiceDef {
+  id: string
+  name: string
+  /** 셸에서 돌릴 명령 (Windows는 cmd /c, 그 밖은 로그인 셸 -c) */
+  cmd: string
+  /** 프로젝트 폴더 기준 하위 폴더 (없으면 프로젝트 폴더) */
+  cwd?: string
+  /** KEY=VALUE 줄들 */
+  env?: Record<string, string>
+  /** 열리면 RUNNING으로 보는 포트 */
+  port?: number
+  /** 앱을 켤 때 띄운다 */
+  autostart: boolean
+  /** 끝나 버렸을 때: on-crash면 1·5·15초 간격으로 세 번까지 다시 띄운다 */
+  restart: 'never' | 'on-crash'
+  /** 출력에 나오면 알리는 정규식 (대소문자 무시) */
+  errorPattern?: string
+}
+
+export type ServiceStatus = 'stopped' | 'starting' | 'running' | 'restarting' | 'crashed'
+
+/** 서비스 하나의 지금 상태 (메인이 들고 있고 바뀔 때마다 보낸다) */
+export interface ServiceState {
+  id: string
+  projectId: string
+  status: ServiceStatus
+  pid?: number
+  /** RUNNING이 된 시각 */
+  since?: number
+  /** 이번에 다시 띄운 횟수 (오래 잘 돌면 0으로) */
+  restarts: number
+  exitCode?: number
+  /** 오류 패턴에 걸린 줄 (보면 지운다) */
+  alert?: { line: string; at: number }
+}
+
 export interface Project {
   id: string
   name: string
@@ -30,6 +67,7 @@ export interface Project {
   path: string
   tabs: TabDef[]
   activeTab?: string
+  services: ServiceDef[]
 }
 
 /** 앱을 다시 켜도 되살리는 구성 (셸 출력은 되살리지 않는다) */
@@ -107,6 +145,17 @@ export const IPC = {
   branch: 'git:branch',
   notifyDone: 'notify:done',
   openExternal: 'shell:open-external',
+  serviceSave: 'service:save',
+  serviceRemove: 'service:remove',
+  serviceStart: 'service:start',
+  serviceStop: 'service:stop',
+  serviceRestart: 'service:restart',
+  serviceStates: 'service:states',
+  serviceBuffer: 'service:buffer',
+  serviceInput: 'service:input',
+  serviceClearAlert: 'service:clear-alert',
+  servicesOpen: 'services:open',
+  mcpInfo: 'mcp:info',
   // 메인 → 렌더러
   ptyData: 'pty:data',
   ptyExit: 'pty:exit',
@@ -117,4 +166,18 @@ export const IPC = {
   modeChanged: 'window:mode-changed',
   navigate: 'app:navigate',
   openSettings: 'app:open-settings',
+  serviceState: 'service:state',
 } as const
+
+/** 서비스 화면의 xterm id (셸 탭 id와 겹치지 않게) */
+export const serviceTermId = (serviceId: string): string => `svc:${serviceId}`
+
+/** 설정 MCP 화면에 보일 등록 정보 */
+export interface McpInfo {
+  /** 통로가 떠 있는 포트 (못 띄웠으면 null) */
+  port: number | null
+  /** `claude mcp add …` 한 줄 */
+  command: string
+  /** 그 명령이 가리키는 서버 파일이 있는지 (개발 실행은 npm run build가 만든다) */
+  ready: boolean
+}

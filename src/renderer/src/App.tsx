@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ACTIONS, THEMES, type ActionId } from '@shared/keymap'
-import { HOME_PROJECT_ID, type BranchInfo, type ShellOption } from '@shared/types'
-import { useAppInfo, useAppState, useKeymap, useMode, useSettings, useTheme, useUpdate } from './state'
+import { HOME_PROJECT_ID, serviceTermId, type BranchInfo, type ShellOption } from '@shared/types'
+import { useAppInfo, useAppState, useKeymap, useMode, useServiceStates, useSettings, useTheme, useUpdate } from './state'
 import { actionFor } from './keys'
 import { disposeTab, focusTab, setActiveTab, setKeymap, setNamer, useTabMetas } from './terminals'
 import { Header, tabTitle } from './Header'
@@ -9,7 +9,9 @@ import { Sidebar } from './Sidebar'
 import { TerminalPane } from './TerminalPane'
 import { Palette, type PaletteItem } from './Palette'
 import { SettingsScreen } from './SettingsScreen'
-import { FolderIcon, HomeIcon, PaletteIcon, PlusIcon, TerminalIcon } from './icons'
+import { ServicesPane } from './ServicesPane'
+import { chipClass, STATUS_LABEL } from './services-ui'
+import { FolderIcon, HomeIcon, PaletteIcon, PlayIcon, PlusIcon, RestartIcon, StopIcon, TerminalIcon } from './icons'
 
 const CONFIRM_MS = 3000
 
@@ -21,6 +23,7 @@ export function App(): React.JSX.Element {
   const info = useAppInfo()
   const update = useUpdate()
   const metas = useTabMetas()
+  const svcStates = useServiceStates()
   useTheme(settings)
 
   const [palette, setPalette] = useState<'all' | 'projects' | null>(null)
@@ -31,6 +34,7 @@ export function App(): React.JSX.Element {
   const [flash, setFlash] = useState<{ text: string; bad?: boolean } | null>(null)
   const [branch, setBranch] = useState<BranchInfo | null>(null)
   const [shells, setShells] = useState<ShellOption[]>([])
+  const [addingService, setAddingService] = useState(false)
 
   const project = state?.projects.find((p) => p.id === state.activeProject) ?? state?.projects[0]
   const tab = project?.tabs.find((t) => t.id === project.activeTab) ?? project?.tabs[0]
@@ -52,7 +56,7 @@ export function App(): React.JSX.Element {
   const known = useRef(new Set<string>())
   useEffect(() => {
     if (!state) return
-    const now = new Set(state.projects.flatMap((p) => p.tabs.map((t) => t.id)))
+    const now = new Set(state.projects.flatMap((p) => [...p.tabs.map((t) => t.id), ...p.services.map((x) => serviceTermId(x.id))]))
     for (const id of known.current) if (!now.has(id)) disposeTab(id)
     known.current = now
   }, [state])
@@ -176,6 +180,8 @@ export function App(): React.JSX.Element {
         return addProject()
       case 'openSettings':
         return setSettingsOpen((o) => !o)
+      case 'services':
+        return project ? void window.api.openServices(project.id) : undefined
       case 'summon':
         return void window.api.hideWindow()
     }
@@ -237,14 +243,39 @@ export function App(): React.JSX.Element {
       icon: <TerminalIcon className="ico sm" />,
       run: () => newTab(s.id),
     }))
+    const serviceItems: PaletteItem[] = [
+      ...state.projects.flatMap((p) =>
+        p.services.flatMap((x): PaletteItem[] => {
+          const st = svcStates[x.id]
+          const live = !!st && st.status !== 'stopped' && st.status !== 'crashed'
+          const where = ` · ${x.name} (${p.name})`
+          return [
+            live
+              ? { id: `svc-stop:${x.id}`, group: 'Services', label: `Stop service${where}`, detail: st ? STATUS_LABEL[st.status] : undefined, icon: <StopIcon className="ico sm" />, run: () => void window.api.stopService(x.id) }
+              : { id: `svc-start:${x.id}`, group: 'Services', label: `Start service${where}`, detail: st ? STATUS_LABEL[st.status] : undefined, icon: <PlayIcon className="ico sm" />, run: () => void window.api.startService(x.id) },
+            { id: `svc-restart:${x.id}`, group: 'Services', label: `Restart service${where}`, icon: <RestartIcon className="ico sm" />, run: () => void window.api.restartService(x.id) },
+          ]
+        }),
+      ),
+      {
+        id: 'svc-add',
+        group: 'Services',
+        label: `Add service… · ${project?.name ?? ''}`,
+        icon: <PlusIcon className="ico sm" />,
+        run: () => {
+          if (!project) return
+          void window.api.openServices(project.id).then(() => setAddingService(true))
+        },
+      },
+    ]
     const themeItems: PaletteItem[] = THEMES.map((t) => ({
       id: `theme:${t.id}`,
       group: 'Theme',
       label: `Theme: ${t.label}`,
       run: () => void window.api.setSettings({ theme: t.id }),
     }))
-    return [...tabItems, ...projectItems, addItem, ...actionItems, ...shellItems, ...themeItems]
-  }, [state, metas, keymap, palette, shells]) // eslint-disable-line react-hooks/exhaustive-deps
+    return [...tabItems, ...projectItems, addItem, ...serviceItems, ...actionItems, ...shellItems, ...themeItems]
+  }, [state, metas, keymap, palette, shells, svcStates, project]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 드롭다운 아래 가장자리를 끌어 높이를 바꾼다
   const onGrip = (down: React.MouseEvent): void => {
@@ -284,6 +315,7 @@ export function App(): React.JSX.Element {
         mac={mac}
         project={project}
         metas={metas}
+        services={svcStates}
         branch={branch}
         armedClose={armedTab}
         renaming={renaming}
@@ -311,6 +343,7 @@ export function App(): React.JSX.Element {
           <Sidebar
             state={state}
             metas={metas}
+            services={svcStates}
             armedRemove={armedProject}
             onSelectProject={(id) => void window.api.selectProject(id)}
             onSelectTab={(id) => {
@@ -323,7 +356,18 @@ export function App(): React.JSX.Element {
             onSettings={() => setSettingsOpen(true)}
           />
         )}
-        {tab ? (
+        {tab?.kind === 'services' ? (
+          <ServicesPane
+            key={project.id}
+            project={project}
+            states={svcStates}
+            finding={finding}
+            onFindOpen={() => setFinding(true)}
+            onFindClose={() => setFinding(false)}
+            adding={addingService}
+            onAddDone={() => setAddingService(false)}
+          />
+        ) : tab ? (
           <TerminalPane
             key={tab.id}
             project={project}
@@ -352,6 +396,17 @@ export function App(): React.JSX.Element {
           {project.name}
           {tab ? ` · ${tabTitle(tab, metas[tab.id])}` : ''}
         </span>
+        {project.services
+          .filter((x) => svcStates[x.id] && svcStates[x.id].status !== 'stopped')
+          .map((x) => {
+            const st = svcStates[x.id]
+            const label = st.status === 'running' && !st.alert ? (x.port ? `:${x.port}` : 'RUNNING') : st.alert ? 'ERROR' : STATUS_LABEL[st.status]
+            return (
+              <button key={x.id} type="button" className={`st ${chipClass(st)}`} title={`${x.name} 서비스`} onClick={() => void window.api.openServices(project.id)}>
+                {x.name.toUpperCase()} {label}
+              </button>
+            )
+          })}
         {flash && <span className={`flash ${flash.bad ? 'bad' : ''}`}>{flash.text}</span>}
         <span className="sp" />
         {(update?.status === 'available' || update?.status === 'ready') && (

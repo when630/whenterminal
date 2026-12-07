@@ -3,13 +3,13 @@
 개인용 상주 터미널 데스크톱 앱. 전역 키로 내려오는 키보드 중심 터미널에 프로젝트별 셸 탭·서비스 탭(늘 켜 두는 프로세스)·SSH 탭을 두고, MCP 서버로 외부 에이전트가 터미널을 읽고 쓰게 한다. 앱 안에 AI는 없다. 기획: `docs/기획서_v1.0.md`.
 
 - 2026-12-07에 저장소를 비우고 다시 시작했다. 이전 앱(Claude 에이전트 앱, 기능은 whenchat으로 옮겨 감)의 코드는 main의 커밋 `5d48a33`(v0.59.1, 릴리즈·태그는 지움)에 있다. 가져올 파일 목록은 기획서 8장. 꺼낼 때는 `git show 5d48a33:<경로>`
-- 지금 단계: M1(뼈대) — 창(드롭다운·일반)·전역 키·트레이·프로젝트·셸 탭·셸 고르기·찾기·링크·복사·설정·FOG 밝게/어둡게·자동 업데이트. 화면 시안: https://claude.ai/artifact/SjXXwYsn1mpsQyV5w9isME. 버전은 0.1.0부터
+- 지금 단계: M2(서비스·MCP 읽기) 끝. M1은 창(드롭다운·일반)·전역 키·트레이·프로젝트·셸 탭·찾기·설정·FOG 테마·자동 업데이트. 다음은 M3(SSH·MCP 쓰기·분할). 화면 시안: https://claude.ai/artifact/SjXXwYsn1mpsQyV5w9isME. 버전은 0.1.0부터
 
 ## 명령
 
 - `npm run dev` — 개발 실행 (데이터 폴더 `%APPDATA%\whenterminal-dev`, 설치판과 섞이지 않음)
 - `npm run typecheck` — main/preload(`tsconfig.node.json`) + renderer(`tsconfig.web.json`)
-- `npm run build` — `out/`으로 빌드
+- `npm run build` — `out/`으로 빌드 (마지막에 `build:mcp`가 MCP 서버를 `out/mcp/server.cjs` 한 파일로 묶는다)
 - `npm run icon` — `build/icon.svg` → 설치 파일·창·트레이 아이콘 (`scripts/render-icon.cjs`)
 - `npm run dist:win` / `dist:mac` — 설치 파일 (`release/`)
 - 임시 데이터로 띄우기: 환경 변수 `WT_USER_DATA=<폴더>` (테스트·데모용, `terminal.json`·`settings.json`을 미리 넣어 둔다)
@@ -21,12 +21,17 @@
 - `src/main/index.ts` — 앱 시작·IPC·전역 호출 키·트레이·macOS 메뉴
 - `src/main/window.ts` — 창 하나를 두 모양으로: 드롭다운(커서가 있는 화면 위쪽 가운데, 늘 위, 작업 표시줄에서 빼고, 높이는 렌더러 아래 손잡이) / 일반 창(자리는 `window.json`). 숨기기는 포커스를 원래 창에 돌려주는 `hide()` 한 곳
 - `src/main/store.ts` — `userData/terminal.json`: 프로젝트·탭 구성만 (셸 출력은 저장하지 않음). Home 프로젝트(`HOME_PROJECT_ID`)는 지울 수 없다
-- `src/main/pty.ts` — 탭 하나 = node-pty 셸 하나(tabId). 셸 찾기(`availableShells`), 끝 20만 자 버퍼(렌더러를 새로 고치면 다시 그림, M2 MCP `read_tab`도 여기서). Windows는 `taskkill /T /F`로 끝낸다
+- `src/main/pty.ts` — 탭 하나 = node-pty 셸 하나(tabId). 셸 찾기(`availableShells`), 끝 20만 자 출력(`output.ts` `OutputLog`: 렌더러를 새로 고치면 다시 그림, MCP `read_tab`은 지금까지 나온 글자 수 `cursor`로 새로 나온 것만). Windows는 `killTree`(`taskkill /T /F`)로 끝낸다
+- `src/main/services.ts` — 서비스(늘 켜 두는 프로세스, 정의는 프로젝트의 `services`, 앱 데이터에만). **pty가 아니라 파이프로 띄운다**: ConPTY는 화면 크기가 바뀔 때마다 보이는 화면을 다시 보내 로그에 같은 줄이 쌓였다(MCP 로그가 실제와 달라짐). 색은 `FORCE_COLOR=1`, 버퍼링은 `PYTHONUNBUFFERED=1`, 입력은 stdin, 화면 xterm은 `convertEol`. Windows `cmd /d /s /c "…"`, 그 밖은 `$SHELL -l -c`(묶음째 끝내려고 detached). 포트가 열리면 RUNNING, on-crash면 1·5·15초로 세 번 다시 띄우고 CRASHED(60초 잘 돌면 횟수 0), 오류 패턴(대소문자 무시)에 처음 걸리면 alert + 알림. 화면 출력은 셸과 같은 `pty:data` 길에 id `svc:서비스 ID`(`serviceTermId`)로
+- `src/main/bridge.ts` — MCP 서버가 앱에 묻는 로컬 통로. 127.0.0.1 빈 포트, 포트·토큰은 `userData/bridge.json`(앱을 켤 때마다 새 토큰). 토큰·Host(127.0.0.1:포트)·Origin 없음을 확인한다. 길(`/projects` `/tabs` `/tab` `/services` `/service-logs`)은 `index.ts`의 `bridgeRoutes`
+- `src/mcp/server.ts` — stdio MCP 서버(`@modelcontextprotocol/server` 2.4, whendesk와 같은 꼴). 읽기 도구 5개(list_projects·list_tabs·read_tab·list_services·service_logs). 앱 실행 파일을 `ELECTRON_RUN_AS_NODE=1`로 띄워 `out/mcp/server.cjs`(패키징하면 `app.asar.unpacked`)를 돌리고, 데이터 폴더는 `WHENTERMINAL_DATA_DIR`. 등록 명령은 설정 MCP 화면(`mcpInfo`)
 - `src/main/settings.ts` — `userData/settings.json`. `version: 1`이 없으면 이전 에이전트 앱 설정으로 보고 셸·로그인 실행·작업 표시줄만 옮긴다
 - `src/main/updater.ts` — GitHub 릴리즈 자동 업데이트(Windows 설치판은 받아서 설치, 나머지는 릴리즈 페이지 안내). `allowPrerelease = true`라 사전 릴리즈를 내면 바로 업데이트로 잡힌다. 이전 앱의 릴리즈·태그(v0.1.0~v0.59.1)는 2026-12-07에 모두 지웠다
 - `src/renderer/src/terminals.ts` — 탭마다 xterm 화면 하나(탭을 옮겨도 다시 붙임), 명령 끝남 감지(셸 통합 없이 Enter → 0.8초 잠잠 + 프롬프트), 링크(Ctrl+클릭), 복사·붙여넣기, 앱 키는 셸로 보내지 않음. 떠 있는 창(`role="dialog"`)이 열려 있으면 터미널이 포커스를 가져가지 않는다
 - `src/renderer/src/App.tsx` — 앱 키 처리(캡처 단계, `actionFor`)·배치·팔레트 항목. 두 번 눌러야 하는 동작은 `confirmTwice`(3초)
-- 스타일: `styles/tokens.css`(FOG 토큰) · `base.css` · `app.css`(배치·부품)
+- `src/renderer/src/ServicesPane.tsx` — 프로젝트의 서비스 탭(프로젝트마다 하나, `TabDef.kind: 'services'`): 위 목록(포커스가 있으면 J/K·S 켜기/끄기·R·E·A·Enter 로그로) + 아래 고른 서비스 로그. 더하기·고치기는 `ServiceForm.tsx`. 상태 표시 규칙은 `services-ui.ts` 한 곳
+- 스타일: `styles/tokens.css`(FOG 토큰) · `base.css` · `app.css`(배치·부품). `.app`·`.settings` 그리드는 `grid-template-columns: minmax(0, 1fr)`: 빼면 긴 명령·경로의 글자 폭만큼 칸이 늘어 창 오른쪽이 잘린다
+- 실제 앱 확인: 숨은 데스크톱(메모리 `hidden-desktop-test`)에 `WT_USER_DATA`로 띄우고 CDP로 조작. MCP는 `electron.exe out/mcp/server.cjs`를 `ELECTRON_RUN_AS_NODE=1`·`WHENTERMINAL_DATA_DIR`로 띄워 stdio JSON-RPC로 확인
 
 ## 규칙 (이전 앱에서 이어받음)
 

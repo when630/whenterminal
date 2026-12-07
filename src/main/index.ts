@@ -1,15 +1,18 @@
 import { app, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { effectiveKeymap, THEME_BG, toAccelerator, type Settings } from '@shared/keymap'
-import { IPC, type AppInfo, type TerminalShell, type WindowMode } from '@shared/types'
+import { IPC, serviceTermId, type AppInfo, type McpInfo, type Project, type ServiceDef, type TerminalShell, type WindowMode } from '@shared/types'
 import { SettingsStore } from './settings'
-import { ProjectStore } from './store'
+import { ProjectStore, sanitizeService } from './store'
 import { availableShells, PtyManager } from './pty'
 import { AppWindow, resolvedTheme } from './window'
 import { Updater } from './updater'
 import { Notifier } from './notify'
 import { branchOf } from './git'
+import { ServiceManager } from './services'
+import { Bridge, type Query } from './bridge'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const isMac = process.platform === 'darwin'
@@ -35,6 +38,8 @@ let ptys: PtyManager
 let appWindow: AppWindow
 let updater: Updater
 let notifier: Notifier
+let services: ServiceManager
+let bridge: Bridge
 let tray: Tray | null = null
 let activeHotkey: string | null = null
 
@@ -133,6 +138,103 @@ function navigateToTab(tabId: string): void {
   send(IPC.navigate, tabId)
 }
 
+/** 서비스 알림을 눌렀다: 그 프로젝트의 서비스 탭으로 */
+function navigateToService(serviceId: string): void {
+  const p = store.projectOfService(serviceId)
+  const tabId = p && store.openServicesTab(p.id)
+  if (tabId) navigateToTab(tabId)
+}
+
+// ── MCP 통로의 읽기 길 ──
+
+/** 이름(대소문자 무시) 또는 id로 프로젝트 */
+function findProject(key: string | undefined): Project | undefined {
+  if (!key) return undefined
+  const k = key.toLowerCase()
+  const found = store.get().projects.find((p) => p.id === key || p.name.toLowerCase() === k)
+  if (!found) throw new Error(`프로젝트를 찾지 못했어요: ${key}`)
+  return found
+}
+
+function findService(key: string | undefined, project: string | undefined): { def: ServiceDef; project: Project } {
+  if (!key) throw new Error('service가 필요해요')
+  const scope = project ? [findProject(project)!] : store.get().projects
+  const k = key.toLowerCase()
+  const hits = scope.flatMap((p) => p.services.filter((s) => s.id === key || s.name.toLowerCase() === k).map((def) => ({ def, project: p })))
+  if (hits.length === 0) throw new Error(`서비스를 찾지 못했어요: ${key}`)
+  if (hits.length > 1) throw new Error(`같은 이름의 서비스가 여러 프로젝트에 있어요 (${hits.map((h) => h.project.name).join(', ')}). project를 주세요`)
+  return hits[0]
+}
+
+const num = (v: string | undefined, fallback: number, max: number): number => {
+  const n = Number(v)
+  return Number.isInteger(n) && n > 0 ? Math.min(n, max) : fallback
+}
+const cursor = (v: string | undefined): number | undefined => (v !== undefined && /^\d+$/.test(v) ? Number(v) : undefined)
+
+const bridgeRoutes: Record<string, (q: Query) => unknown> = {
+  '/projects': () =>
+    store.get().projects.map((p) => ({
+      id: p.id,
+      name: p.name,
+      path: p.path,
+      active: p.id === store.get().activeProject,
+      tabs: p.tabs.filter((t) => t.kind === 'shell').length,
+      services: p.services.length,
+    })),
+  '/tabs': (q) => {
+    const only = findProject(q.project)
+    return store
+      .get()
+      .projects.filter((p) => !only || p.id === only.id)
+      .flatMap((p) =>
+        p.tabs
+          .filter((t) => t.kind === 'shell')
+          .map((t) => {
+            const info = ptys.info(t.id)
+            return { id: t.id, project: p.name, projectId: p.id, title: t.title ?? info?.shell ?? 'shell', shell: info?.shell ?? null, alive: !!info, cwd: p.path, active: p.activeTab === t.id && store.get().activeProject === p.id }
+          }),
+      )
+  },
+  '/tab': (q) => {
+    const p = q.id ? store.projectOfTab(q.id) : undefined
+    const tab = p?.tabs.find((t) => t.id === q.id && t.kind === 'shell')
+    if (!p || !tab) throw new Error(`셸 탭을 찾지 못했어요: ${q.id ?? ''}. list_tabs로 id를 확인하세요`)
+    const r = ptys.read(tab.id, num(q.lines, 100, 2000), cursor(q.since))
+    if (!r) return { tab: tab.id, project: p.name, alive: false, lines: [], note: '셸이 아직 떠 있지 않아요. 사용자가 그 탭을 열면 떠요' }
+    return { tab: tab.id, project: p.name, alive: true, ...r }
+  },
+  '/services': (q) => {
+    const only = findProject(q.project)
+    return store
+      .get()
+      .projects.filter((p) => !only || p.id === only.id)
+      .flatMap((p) =>
+        p.services.map((s) => {
+          const st = services.state(s.id, p.id)
+          return { id: s.id, project: p.name, name: s.name, cmd: s.cmd, cwd: s.cwd ?? null, port: s.port ?? null, restart: s.restart, errorPattern: s.errorPattern ?? null, status: st.status, pid: st.pid ?? null, restarts: st.restarts, exitCode: st.exitCode ?? null, alert: st.alert ?? null, runningSince: st.since ? new Date(st.since).toISOString() : null }
+        }),
+      )
+  },
+  '/service-logs': (q) => {
+    const { def, project } = findService(q.id, q.project)
+    return { service: def.id, name: def.name, project: project.name, status: services.state(def.id).status, ...services.read(def.id, num(q.lines, 200, 5000), cursor(q.since), q.grep || undefined) }
+  },
+}
+
+/** 설정 MCP 화면의 등록 명령. whendesk와 같은 꼴: 앱 실행 파일을 ELECTRON_RUN_AS_NODE=1로, 데이터 폴더는 환경 변수로
+ * (--env 바로 뒤에 서버 이름이 오면 env 값으로 읽히므로 --transport를 사이에 둔다) */
+function mcpInfo(): McpInfo {
+  const server = app.isPackaged ? join(process.resourcesPath, 'app.asar.unpacked', 'out', 'mcp', 'server.cjs') : join(app.getAppPath(), 'out', 'mcp', 'server.cjs')
+  const quote = (v: string): string => `"${v.replace(/"/g, '\\"')}"`
+  const env = [`ELECTRON_RUN_AS_NODE=1`, `WHENTERMINAL_DATA_DIR=${app.getPath('userData')}`].map(quote).join(' ')
+  return {
+    port: bridge?.port ?? null,
+    command: `claude mcp add --scope user --env ${env} --transport stdio whenterminal ${quote(process.execPath)} ${quote(server)}`,
+    ready: existsSync(server),
+  }
+}
+
 function wireIpc(): void {
   ipcMain.handle(IPC.appInfo, (): AppInfo => ({ platform: process.platform, version: app.getVersion(), dev: !app.isPackaged }))
   ipcMain.handle(IPC.stateGet, () => store.get())
@@ -147,6 +249,7 @@ function wireIpc(): void {
     return p.id
   })
   ipcMain.handle(IPC.projectRemove, (_e, id: string) => {
+    for (const s of store.project(id)?.services ?? []) services.forget(s.id)
     for (const tabId of store.removeProject(id)) ptys.close(tabId)
   })
   ipcMain.handle(IPC.projectRename, (_e, id: string, name: string) => store.renameProject(id, name))
@@ -221,7 +324,29 @@ function wireIpc(): void {
     const p = store.project(projectId)
     return p ? branchOf(p.path) : null
   })
-  ipcMain.handle(IPC.notifyDone, (_e, tabId: string, title: string, body: string) => notifier.commandDone(tabId, title, body))
+  ipcMain.handle(IPC.notifyDone, (_e, tabId: string, title: string, body: string) => {
+    if (settingsStore.get().notifyDone) notifier.show(`tab:${tabId}`, title, body, () => navigateToTab(tabId))
+  })
+
+  ipcMain.handle(IPC.serviceSave, (_e, projectId: string, raw: unknown) => {
+    const def = sanitizeService(raw)
+    if (!def) throw new Error('이름과 명령이 필요해요')
+    store.saveService(projectId, def)
+    return def.id
+  })
+  ipcMain.handle(IPC.serviceRemove, (_e, id: string) => {
+    services.forget(id)
+    store.removeService(id)
+  })
+  ipcMain.handle(IPC.serviceStart, (_e, id: string) => services.start(id))
+  ipcMain.handle(IPC.serviceStop, (_e, id: string) => services.stop(id))
+  ipcMain.handle(IPC.serviceRestart, (_e, id: string) => services.restart(id))
+  ipcMain.handle(IPC.serviceStates, () => services.list())
+  ipcMain.handle(IPC.serviceBuffer, (_e, id: string) => services.buffer(id))
+  ipcMain.on(IPC.serviceInput, (_e, id: string, data: string) => services.input(id, data))
+  ipcMain.handle(IPC.serviceClearAlert, (_e, id: string) => services.clearAlert(id))
+  ipcMain.handle(IPC.servicesOpen, (_e, projectId: string) => store.openServicesTab(projectId))
+  ipcMain.handle(IPC.mcpInfo, () => mcpInfo())
   ipcMain.handle(IPC.openExternal, (_e, url: string) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
   })
@@ -239,7 +364,20 @@ function bootstrap(): void {
     (state) => send(IPC.updateState, state),
     () => (appWindow.quitting = true),
   )
-  notifier = new Notifier(() => appWindow.win, () => settingsStore.get().notifyDone, navigateToTab)
+  notifier = new Notifier(() => appWindow.win)
+  services = new ServiceManager(
+    store,
+    (state) => send(IPC.serviceState, state),
+    // 화면 출력은 셸과 같은 길로 (xterm id만 svc:로 구분)
+    (id, data) => send(IPC.ptyData, serviceTermId(id), data),
+    (id, title, body) => {
+      if (!settingsStore.get().notifyServices) return
+      const p = store.projectOfService(id)
+      notifier.show(`svc:${id}`, p ? `${title} · ${p.name}` : title, body, () => navigateToService(id))
+    },
+  )
+  bridge = new Bridge(join(app.getPath('userData'), 'bridge.json'), bridgeRoutes)
+  void bridge.start()
 
   wireIpc()
   Menu.setApplicationMenu(isMac ? buildMacMenu() : null)
@@ -251,10 +389,13 @@ function bootstrap(): void {
   const err = registerSummon(settingsStore.get())
   if (err) console.warn(err)
   applyLoginItem(settingsStore.get())
+  services.autostart()
 
   app.on('before-quit', () => {
     appWindow.quitting = true
     updater.stop()
+    bridge.stop()
+    services.stopAll()
     ptys.closeAll()
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())

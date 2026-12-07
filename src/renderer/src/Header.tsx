@@ -1,18 +1,20 @@
 import { useState } from 'react'
-import type { BranchInfo, Project, TabDef, WindowMode } from '@shared/types'
+import type { BranchInfo, Project, ServiceState, TabDef, WindowMode } from '@shared/types'
 import type { TabMeta } from './terminals'
-import { BranchIcon, BrandMark, ChevronDown, DropdownIcon, PlusIcon, SidebarIcon, TerminalIcon, WindowIcon, XIcon } from './icons'
+import { worstDot } from './services-ui'
+import { ActivityIcon, BranchIcon, BrandMark, ChevronDown, DropdownIcon, PlusIcon, SidebarIcon, TerminalIcon, WindowIcon, XIcon } from './icons'
 
 // 머리: 손잡이(일반 창은 빈 곳을 끌어 창을 옮긴다) → 탭 → 빈칸 → 정보 → 버튼.
 // 드롭다운에는 사이드바가 없으므로 머리 왼쪽의 프로젝트 버튼으로 프로젝트를 고른다
 
-export const tabTitle = (tab: TabDef, meta: TabMeta | undefined): string => tab.title ?? meta?.info?.shell ?? 'shell'
+export const tabTitle = (tab: TabDef, meta: TabMeta | undefined): string => (tab.kind === 'services' ? 'Services' : tab.title ?? meta?.info?.shell ?? 'shell')
 
-export function Header({ mode, mac, project, metas, branch, armedClose, renaming, onPickProject, onSelectTab, onCloseTab, onNewTab, onRename, onRenameDone, onMoveTab, onToggleMode, onToggleSidebar, sidebar, onHide }: {
+export function Header({ mode, mac, project, metas, services, branch, armedClose, renaming, onPickProject, onSelectTab, onCloseTab, onNewTab, onRename, onRenameDone, onMoveTab, onToggleMode, onToggleSidebar, sidebar, onHide }: {
   mode: WindowMode
   mac: boolean
   project: Project
   metas: Record<string, TabMeta>
+  services: Record<string, ServiceState>
   branch: BranchInfo | null
   /** 닫기 확인을 기다리는 탭 (한 번 더 누르면 닫는다) */
   armedClose: string | null
@@ -85,9 +87,9 @@ export function Header({ mode, mac, project, metas, branch, armedClose, renaming
                 }
               }}
               onClick={() => onSelectTab(tab.id)}
-              onDoubleClick={() => onRename(tab.id)}
+              onDoubleClick={() => tab.kind === 'shell' && onRename(tab.id)}
             >
-              <TerminalIcon className="ico sm" />
+              {tab.kind === 'services' ? <ActivityIcon className="ico sm" /> : <TerminalIcon className="ico sm" />}
               {renaming === tab.id ? (
                 <input
                   autoFocus
@@ -107,6 +109,7 @@ export function Header({ mode, mac, project, metas, branch, armedClose, renaming
               ) : (
                 <span>{tabTitle(tab, meta)}</span>
               )}
+              {tab.kind === 'services' && project.services.length > 0 && <span className={`dot ${worstDot(project.services.map((x) => services[x.id]))}`} />}
               {meta?.done && !on && <span className="dot lime" title="명령이 끝났어요" />}
               {meta?.exited !== undefined && <span className="st">EXITED</span>}
               <button

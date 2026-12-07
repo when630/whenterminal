@@ -1,5 +1,5 @@
 import type { Settings } from './keymap'
-import type { AppInfo, AppState, BranchInfo, PtyInfo, ShellOption, TerminalShell, UpdateState, WindowMode } from './types'
+import type { AppInfo, AppState, BranchInfo, McpInfo, PtyInfo, ServiceDef, ServiceState, ShellOption, TerminalShell, UpdateState, WindowMode } from './types'
 
 // 프리로드가 렌더러에 여는 window.api. 렌더러 타입 검사가 electron을 끌어오지 않도록 여기에 모양만 둔다 (구현은 src/preload/index.ts)
 
@@ -35,7 +35,19 @@ export interface Api {
   branch: (projectId: string) => Promise<BranchInfo | null>
   notifyDone: (tabId: string, title: string, body: string) => Promise<void>
   openExternal: (url: string) => Promise<void>
+  saveService: (projectId: string, def: Partial<ServiceDef>) => Promise<string>
+  removeService: (id: string) => Promise<void>
+  startService: (id: string) => Promise<void>
+  stopService: (id: string) => Promise<void>
+  restartService: (id: string) => Promise<void>
+  serviceStates: () => Promise<ServiceState[]>
+  serviceBuffer: (id: string) => Promise<string>
+  serviceInput: (id: string, data: string) => void
+  clearServiceAlert: (id: string) => Promise<void>
+  openServices: (projectId: string) => Promise<string | null>
+  mcpInfo: () => Promise<McpInfo>
 
+  onServiceState: (cb: (s: ServiceState) => void) => Off
   onPtyData: (cb: (tabId: string, data: string) => void) => Off
   onPtyExit: (cb: (tabId: string, code: number) => void) => Off
   onState: (cb: (state: AppState) => void) => Off

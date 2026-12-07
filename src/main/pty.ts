@@ -3,6 +3,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PtyInfo, ShellOption, TerminalShell } from '@shared/types'
+import { killTree, OutputLog } from './output'
 
 // 셸 탭 하나 = node-pty 셸 하나 (tabId로 구분). 진짜 셸이라 색·커서·대화형 입력(로그인·비밀번호·vim)이 그대로 된다.
 // 셸은 탭을 닫거나 프로젝트를 빼거나 앱을 끝낼 때까지 산다. 숨기거나 다른 탭·프로젝트로 옮겨도 그대로 돈다
@@ -114,13 +115,13 @@ export async function availableShells(): Promise<ShellOption[]> {
   ]
 }
 
-/** 다시 붙였을 때 보여 줄 출력 (렌더러를 새로 고친 경우). MCP read_tab(M2)도 여기서 읽는다 */
+/** 다시 붙였을 때 보여 줄 출력 (렌더러를 새로 고친 경우). MCP read_tab도 여기서 읽는다 */
 const SCROLLBACK = 200_000
 
 interface Term {
   pty: IPty
   info: PtyInfo
-  buffer: string
+  log: OutputLog
   /** 앱이 끝낸 셸 (셸을 바꿀 때 등): 남은 출력·종료를 렌더러에 보내지 않는다 */
   closed?: boolean
 }
@@ -139,18 +140,18 @@ export class PtyManager {
     const live = this.terms.get(tabId)
     if (live && (shell === 'auto' || live.info.kind === sh.id)) {
       this.resize(tabId, cols, rows)
-      return { ...live.info, buffer: live.buffer }
+      return { ...live.info, buffer: live.log.text }
     }
     if (live) this.close(tabId)
     // 사용자의 평소 셸이라 환경 변수는 그대로 넘긴다
     const env = { ...process.env, TERM_PROGRAM: 'WHENTERMINAL', COLORTERM: 'truecolor' } as Record<string, string>
     const p = spawnPty(sh.file, sh.args, { name: 'xterm-256color', cols: Math.max(cols, 20), rows: Math.max(rows, 4), cwd: existsSync(cwd) ? cwd : process.cwd(), env, useConpty: true })
-    const term: Term = { pty: p, info: { shell: sh.label, kind: sh.id, cwd, pid: p.pid }, buffer: '' }
+    const term: Term = { pty: p, info: { shell: sh.label, kind: sh.id, cwd, pid: p.pid }, log: new OutputLog(SCROLLBACK) }
     const termId = tabId
     this.terms.set(termId, term)
     p.onData((d) => {
       if (term.closed) return
-      term.buffer = (term.buffer + d).slice(-SCROLLBACK)
+      term.log.push(d)
       this.onData(termId, d)
     })
     p.onExit(({ exitCode }) => {
@@ -178,21 +179,24 @@ export class PtyManager {
     return this.terms.has(tabId)
   }
 
+  /** 떠 있는 셸의 정보 (MCP list_tabs) */
+  info(tabId: string): PtyInfo | undefined {
+    return this.terms.get(tabId)?.info
+  }
+
+  /** 끝 n줄 (MCP read_tab). 떠 있지 않으면 null */
+  read(tabId: string, lines: number, since?: number): ReturnType<OutputLog['read']> | null {
+    return this.terms.get(tabId)?.log.read(lines, since) ?? null
+  }
+
   /** 셸을 끝낸다 (탭 닫기·프로젝트 빼기·셸 바꾸기·앱 종료) */
   close(termId: string): void {
     const t = this.terms.get(termId)
     if (!t) return
     this.terms.delete(termId)
     t.closed = true
-    // Windows: node-pty의 kill은 셸의 자식 프로세스 정리를 비동기로 미룬다. 앱을 끝내는 중이면 그 정리가 돌지 못해
-    // 셸·conhost가 남고, 출력 읽기 스레드가 끝나지 않아 앱 종료가 멈춘다. 셸 프로세스 트리를 먼저 바로 끝낸다
-    if (isWin) {
-      try {
-        execFileSync('taskkill.exe', ['/T', '/F', '/PID', String(t.pty.pid)], { timeout: 3000, windowsHide: true, stdio: 'ignore' })
-      } catch {
-        // 이미 끝났다
-      }
-    }
+    // Windows: node-pty kill만 하면 앱 종료 중에 셸·conhost가 남아 앱이 끝나지 않는다 (killTree)
+    killTree(t.pty.pid)
     try {
       t.pty.kill()
     } catch {

@@ -10,7 +10,12 @@ import { actionFor, IS_MAC } from './keys'
 import { onWindowShown } from './window-shown'
 
 // 셸 탭마다 xterm 화면 하나. 화면은 탭·프로젝트를 옮겨도 버리지 않고 다시 붙여 스크롤·선택이 그대로 남는다.
-// 셸(node-pty)은 메인이 들고 있고 tabId로 오간다. 이전 앱의 terminal.tsx에서 서랍·대화 부분을 빼고 가져왔다
+// 셸(node-pty)은 메인이 들고 있고 tabId로 오간다. 이전 앱의 terminal.tsx에서 서랍·대화 부분을 빼고 가져왔다.
+// 서비스 로그 화면도 같은 xterm이다: id가 `svc:서비스 ID`(serviceTermId)면 셸 대신 서비스로 오간다
+// (띄우기·끝남은 서비스 관리자가 맡으므로 여기서는 출력을 받고 입력을 넘기기만 한다)
+
+const SVC = 'svc:'
+const isService = (id: string): boolean => id.startsWith(SVC)
 
 export interface TabMeta {
   info?: PtyInfo
@@ -35,6 +40,8 @@ interface Entry {
   /** 지난 Enter 뒤로 친 글자 (화면에 아직 안 찍혔을 때 명령 이름 대신) */
   typed: string
   quiet?: ReturnType<typeof setTimeout>
+  /** 서비스 로그를 받아 오는 중: 그동안 온 출력은 받아 올 로그에 이미 들어 있다 (메인→렌더러 메시지는 순서대로 온다) */
+  loading?: boolean
 }
 
 const entries = new Map<string, Entry>()
@@ -127,7 +134,7 @@ function wire(): void {
   wired = true
   window.api.onPtyData((tabId, data) => {
     const e = entries.get(tabId)
-    if (!e) return
+    if (!e || e.loading) return
     e.term.write(data)
     if (e.cmd) watchQuiet(e)
   })
@@ -242,7 +249,9 @@ function entryOf(tabId: string): Entry {
   if (found) return found
   const { theme, font } = themeFromCss()
   // allowProposedApi: 찾기 결과 강조(decorations)에 필요
-  const term = new Terminal({ fontFamily: font, fontSize: 13, lineHeight: 1.25, cursorBlink: true, scrollback: 10000, theme, allowProposedApi: true })
+  // 서비스 로그는 파이프 출력이라 \n만 온다: convertEol로 줄 처음으로 돌려 그린다. 커서도 깜빡이지 않게
+  const svc = isService(tabId)
+  const term = new Terminal({ fontFamily: font, fontSize: 13, lineHeight: 1.25, cursorBlink: !svc, convertEol: svc, scrollback: svc ? 20000 : 10000, theme, allowProposedApi: true })
   const fit = new FitAddon()
   const search = new SearchAddon()
   term.loadAddon(fit)
@@ -255,6 +264,7 @@ function entryOf(tabId: string): Entry {
   if (!document.fonts.check(`13px ${font}`)) applyFont(entry, font)
   term.registerLinkProvider({ provideLinks: (y, cb) => cb(pathLinks(entry, y)) })
   term.onData((d) => {
+    if (isService(tabId)) return window.api.serviceInput(tabId.slice(SVC.length), d)
     // 셸이 끝난 탭: Enter로 다시 띄운다
     if (metas[tabId]?.exited !== undefined) {
       if (d.includes('\r')) restart(tabId)
@@ -263,7 +273,7 @@ function entryOf(tabId: string): Entry {
     onInput(entry, d)
     window.api.ptyWrite(tabId, d)
   })
-  term.onResize(({ cols, rows }) => window.api.ptyResize(tabId, cols, rows))
+  term.onResize(({ cols, rows }) => !isService(tabId) && window.api.ptyResize(tabId, cols, rows))
   term.attachCustomKeyEventHandler((ev) => {
     if (ev.type !== 'keydown') return true
     // 앱 단축키는 셸로 보내지 않는다 (App의 키 처리가 받는다)
@@ -293,6 +303,14 @@ function entryOf(tabId: string): Entry {
 async function start(e: Entry): Promise<void> {
   if (e.started) return
   e.started = true
+  if (isService(e.tabId)) {
+    // 지금까지의 로그를 그리고 이어서 받는다 (서비스는 꺼져 있어도 기록이 남는다)
+    e.loading = true
+    const text = await window.api.serviceBuffer(e.tabId.slice(SVC.length))
+    e.loading = false
+    e.term.write(text)
+    return
+  }
   try {
     const info = await window.api.ptyOpen(e.tabId, e.term.cols, e.term.rows)
     if (info.buffer) e.term.write(info.buffer)

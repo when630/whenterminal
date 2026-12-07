@@ -1,0 +1,207 @@
+import { useEffect, useRef, useState } from 'react'
+import { serviceTermId, type Project, type ServiceDef, type ServiceState } from '@shared/types'
+import { attach, focusTab } from './terminals'
+import { FindBar } from './TerminalPane'
+import { ServiceForm } from './ServiceForm'
+import { chipClass, dotClass, STATUS_LABEL, uptime } from './services-ui'
+import { AlertIcon, EditIcon, PlayIcon, PlusIcon, RestartIcon, SearchIcon, StopIcon, TerminalIcon } from './icons'
+
+// 프로젝트의 서비스 탭: 위는 서비스 목록, 아래는 고른 서비스의 로그(xterm, 입력도 받는다).
+// 목록에 포커스가 있으면 J/K(↑↓) 고르기 · S 켜기/끄기 · R 다시 띄우기 · E 고치기 · Enter 로그로
+
+const pickedKey = (projectId: string): string => `wt-svc-picked:${projectId}`
+function loadPicked(projectId: string): string | null {
+  try {
+    return localStorage.getItem(pickedKey(projectId))
+  } catch {
+    return null
+  }
+}
+
+function useNow(ms: number): number {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ms)
+    return () => clearInterval(t)
+  }, [ms])
+  return now
+}
+
+const running = (s: ServiceState | undefined): boolean => !!s && s.status !== 'stopped' && s.status !== 'crashed'
+
+export function ServicesPane({ project, states, finding, onFindOpen, onFindClose, adding, onAddDone }: {
+  project: Project
+  states: Record<string, ServiceState>
+  finding: boolean
+  onFindOpen: () => void
+  onFindClose: () => void
+  /** 팔레트 등 바깥에서 '서비스 더하기'를 눌렀다 */
+  adding: boolean
+  onAddDone: () => void
+}): React.JSX.Element {
+  const [picked, setPicked] = useState<string | null>(() => loadPicked(project.id))
+  const [editing, setEditing] = useState<ServiceDef | 'new' | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const now = useNow(30_000)
+  const svc = project.services.find((s) => s.id === picked) ?? project.services[0]
+  const st = svc ? states[svc.id] : undefined
+
+  useEffect(() => {
+    if (adding) setEditing('new')
+  }, [adding])
+  useEffect(() => {
+    if (!svc) return
+    try {
+      localStorage.setItem(pickedKey(project.id), svc.id)
+    } catch {
+      // 기억하지 못해도 된다
+    }
+  }, [svc?.id, project.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  // 탭을 열면 목록에 포커스 (한 글자 키를 바로 받게)
+  useEffect(() => {
+    requestAnimationFrame(() => {
+      if (!document.querySelector('[role="dialog"]')) listRef.current?.focus()
+    })
+  }, [project.id])
+
+  const toggle = (s: ServiceDef): void => void (running(states[s.id]) ? window.api.stopService(s.id) : window.api.startService(s.id))
+
+  const onKey = (e: React.KeyboardEvent): void => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return
+    const list = project.services
+    const i = Math.max(0, list.findIndex((s) => s.id === svc?.id))
+    const step = e.key === 'ArrowDown' || e.code === 'KeyJ' ? 1 : e.key === 'ArrowUp' || e.code === 'KeyK' ? -1 : 0
+    if (step && list.length) setPicked(list[(i + step + list.length) % list.length].id)
+    else if (e.code === 'KeyS' && svc) toggle(svc)
+    else if (e.code === 'KeyR' && svc) void window.api.restartService(svc.id)
+    else if (e.code === 'KeyE' && svc) setEditing(svc)
+    else if (e.code === 'KeyA') setEditing('new')
+    else if (e.key === 'Enter' && svc) focusTab(serviceTermId(svc.id))
+    else return
+    e.preventDefault()
+  }
+
+  const closeForm = (savedId?: string): void => {
+    setEditing(null)
+    onAddDone()
+    if (savedId) setPicked(savedId)
+    requestAnimationFrame(() => listRef.current?.focus())
+  }
+
+  const running_ = project.services.filter((s) => running(states[s.id])).length
+
+  return (
+    <div className="pane svc-pane">
+      <section className="card svc-list" aria-label="서비스 목록">
+        <div className="pbar">
+          <b>{project.name}</b>
+          <span>
+            서비스 {project.services.length}개{project.services.length ? ` · ${running_}개 도는 중` : ''}
+          </span>
+          <span className="sp" />
+          {project.services.length > 0 && (
+            <>
+              <button type="button" className="btn sm" onClick={() => project.services.forEach((s) => !running(states[s.id]) && void window.api.startService(s.id))}>
+                <PlayIcon className="ico sm" />
+                Start all
+              </button>
+              <button type="button" className="btn sm" onClick={() => project.services.forEach((s) => running(states[s.id]) && void window.api.stopService(s.id))}>
+                <StopIcon className="ico sm" />
+                Stop all
+              </button>
+            </>
+          )}
+          <button type="button" className="btn sm" onClick={() => setEditing('new')}>
+            <PlusIcon className="ico sm" />
+            Add service
+          </button>
+        </div>
+        {project.services.length === 0 ? (
+          <div className="empty" style={{ padding: '28px 16px' }}>
+            <b>서비스가 없어요</b>
+            <span>개발 서버·감시 스크립트처럼 늘 켜 두는 명령을 더하면 여기서 켜고 끄고, 죽으면 다시 띄워요.</span>
+            <button type="button" className="btn primary" onClick={() => setEditing('new')}>
+              <PlusIcon className="ico sm" />
+              Add service
+            </button>
+          </div>
+        ) : (
+          <div className="svc-rows" role="listbox" aria-label="서비스" tabIndex={0} ref={listRef} onKeyDown={onKey}>
+            {project.services.map((s) => {
+              const state = states[s.id]
+              const on = s.id === svc?.id
+              const status = state?.status ?? 'stopped'
+              return (
+                <div key={s.id} role="option" aria-selected={on} className={`row svc-row ${on ? 'on' : ''} ${state?.status === 'crashed' || state?.alert ? 'bad' : ''}`} onClick={() => setPicked(s.id)} onDoubleClick={() => setEditing(s)}>
+                  <span className={`dot ${dotClass(state)}`} />
+                  <span className="svc-name">{s.name}</span>
+                  <code className="svc-cmd">{s.cmd}</code>
+                  <span className="svc-port mono">{s.port ? `:${s.port}` : ''}</span>
+                  <span className="svc-meta">
+                    {state?.status === 'running' ? uptime(state.since, now) : state?.restarts ? `${state.restarts}번 다시 띄움` : s.autostart ? 'autostart' : ''}
+                  </span>
+                  <span className={`st ${chipClass(state)} svc-st`}>{state?.alert && status === 'running' ? 'ERROR' : STATUS_LABEL[status]}</span>
+                  <button type="button" className="ibtn" title={running(state) ? '끄기' : '켜기'} aria-label={running(state) ? '끄기' : '켜기'} onClick={(e) => (e.stopPropagation(), toggle(s))}>
+                    {running(state) ? <StopIcon className="ico sm" /> : <PlayIcon className="ico sm" />}
+                  </button>
+                  <button type="button" className="ibtn" title="다시 띄우기" aria-label="다시 띄우기" onClick={(e) => (e.stopPropagation(), void window.api.restartService(s.id))}>
+                    <RestartIcon className="ico sm" />
+                  </button>
+                  <button type="button" className="ibtn" title="고치기" aria-label="고치기" onClick={(e) => (e.stopPropagation(), setEditing(s))}>
+                    <EditIcon className="ico sm" />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </section>
+
+      {svc && (
+        <section className="card pane" aria-label={`${svc.name} 로그`}>
+          <div className="pbar">
+            <TerminalIcon className="ico sm" />
+            <b>{svc.name}</b>
+            <span className="path mono">{svc.cmd}</span>
+            <span className="sp" />
+            <button type="button" className="ibtn" title="찾기" aria-label="로그에서 찾기" onClick={onFindOpen}>
+              <SearchIcon className="ico sm" />
+            </button>
+            <button type="button" className={`btn sm ${running(st) ? '' : 'primary'}`} onClick={() => toggle(svc)}>
+              {running(st) ? <StopIcon className="ico sm" /> : <PlayIcon className="ico sm" />}
+              {running(st) ? 'Stop' : 'Start'}
+            </button>
+          </div>
+          {st?.alert && (
+            <div className="svc-alert" role="alert">
+              <AlertIcon className="ico" />
+              <span className="mono">{st.alert.line}</span>
+              <button type="button" className="btn sm" onClick={() => void window.api.clearServiceAlert(svc.id)}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {st?.status === 'crashed' && !st.alert && (
+            <div className="svc-alert" role="alert">
+              <AlertIcon className="ico" />
+              <span>{svc.restart === 'on-crash' ? '세 번 다시 띄웠는데 모두 끝났어요. 로그를 확인하고 Start로 다시 켜세요.' : `코드 ${st.exitCode ?? '?'}로 끝났어요.`}</span>
+            </div>
+          )}
+          {finding && <FindBar tabId={serviceTermId(svc.id)} onClose={onFindClose} />}
+          <ServiceLog key={svc.id} id={svc.id} />
+        </section>
+      )}
+
+      {editing && <ServiceForm projectId={project.id} projectPath={project.path} initial={editing === 'new' ? null : editing} onClose={closeForm} />}
+    </div>
+  )
+}
+
+function ServiceLog({ id }: { id: string }): React.JSX.Element {
+  const hostRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!hostRef.current) return
+    return attach(serviceTermId(id), hostRef.current, false)
+  }, [id])
+  return <div className="term-host" ref={hostRef} />
+}

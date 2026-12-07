@@ -155,7 +155,8 @@ function navigateToService(serviceId: string): void {
 function findProject(key: string | undefined): Project | undefined {
   if (!key) return undefined
   const k = key.toLowerCase()
-  const found = store.get().projects.find((p) => p.id === key || p.name.toLowerCase() === k)
+  // id·이름, 또는 폴더 경로
+  const found = store.get().projects.find((p) => p.id === key || p.name.toLowerCase() === k) ?? store.projectByPath(key)
   if (!found) throw new Error(`프로젝트를 찾지 못했어요: ${key}`)
   return found
 }

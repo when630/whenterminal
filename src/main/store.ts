@@ -123,15 +123,23 @@ export class ProjectStore {
     return this.commit({ ...this.state, projects: this.state.projects.map((p) => (p.id === id ? fn(p) : p)) })
   }
 
-  addProject(path: string): Project {
-    const found = this.state.projects.find((p) => p.path.toLowerCase() === path.toLowerCase() && p.id !== HOME_PROJECT_ID)
+  /** 폴더로 프로젝트를 더한다 (이미 있으면 그것). select가 false면(MCP) 사람이 보고 있는 프로젝트를 바꾸지 않는다 */
+  addProject(path: string, opts: { select?: boolean; name?: string } = {}): Project {
+    const select = opts.select !== false
+    const found = this.projectByPath(path)
     if (found) {
-      this.select(found.id)
+      if (select) this.select(found.id)
       return found
     }
-    const p: Project = { id: newId(), name: basename(path) || path, path, tabs: [], services: [] }
-    this.commit({ ...this.state, projects: [...this.state.projects, p], activeProject: p.id })
+    const p: Project = { id: newId(), name: opts.name?.trim() || basename(path) || path, path, tabs: [], services: [] }
+    this.commit({ ...this.state, projects: [...this.state.projects, p], activeProject: select ? p.id : this.state.activeProject })
     return p
+  }
+
+  /** 같은 폴더의 프로젝트 (Home 빼고, 대소문자·끝 구분자 무시) */
+  projectByPath(path: string): Project | undefined {
+    const norm = (v: string): string => v.replace(/[\\/]+$/, '').toLowerCase()
+    return this.state.projects.find((p) => p.id !== HOME_PROJECT_ID && norm(p.path) === norm(path))
   }
 
   /** 프로젝트를 목록에서 뺀다 (폴더는 건드리지 않는다). 지운 프로젝트의 탭 ID들을 돌려준다 */
@@ -254,6 +262,14 @@ export class ProjectStore {
     const tab: TabDef = { id: newId(), kind: 'services' }
     this.commit({ ...this.state, activeProject: projectId, projects: this.state.projects.map((x) => (x.id === projectId ? { ...x, tabs: [...x.tabs, tab], activeTab: tab.id } : x)) })
     return tab.id
+  }
+
+  /** 그 프로젝트에 서비스 탭이 없으면 만든다 (지금 탭은 바꾸지 않는다, MCP가 서비스를 더할 때) */
+  ensureServicesTab(projectId: string): void {
+    const p = this.project(projectId)
+    if (!p || p.tabs.some((t) => t.kind === 'services')) return
+    const tab: TabDef = { id: newId(), kind: 'services' }
+    this.mapProject(projectId, (x) => ({ ...x, tabs: [...x.tabs, tab], activeTab: x.activeTab ?? tab.id }))
   }
 
   /** 서비스를 더하거나 고친다 (id가 같은 것이 있으면 고침) */

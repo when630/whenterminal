@@ -229,11 +229,13 @@ export class AppWindow {
     const win = this.win
     if (!win) return
     if (isMac) app.show()
-    if (win.isMinimized()) win.restore()
     const dropdown = this.mode === 'dropdown'
-    const fresh = dropdown && !win.isVisible()
+    // restore가 창을 보이게 만들 수 있으므로 숨어 있었는지는 그 전에 본다
+    const fresh = dropdown && (!win.isVisible() || win.isMinimized())
+    if (win.isMinimized()) win.restore()
     this.leaving = false
     if (!dropdown) {
+      win.setOpacity(1)
       win.show()
       win.focus()
       return
@@ -351,6 +353,9 @@ export class AppWindow {
       return
     }
     if (this.skipTaskbar() && !win.isMinimized()) {
+      // 최소화하면 Windows가 창을 작업 표시줄 쪽(아래)으로 날려 보내는 애니메이션을 그린다. 투명하게 해 두면 보이지 않는다
+      // (다시 열 때 restore 애니메이션도 투명한 채로 지나가고, show가 불투명으로 돌린다)
+      win.setOpacity(0)
       win.minimize()
       win.hide()
       return

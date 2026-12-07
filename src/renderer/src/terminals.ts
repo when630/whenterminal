@@ -6,6 +6,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
 import { DEFAULT_KEYMAP, type Keymap } from '@shared/keymap'
 import type { PtyInfo } from '@shared/types'
+import { PROMPT_END } from '@shared/text'
 import { actionFor, IS_MAC } from './keys'
 import { onWindowShown } from './window-shown'
 
@@ -143,7 +144,7 @@ function wire(): void {
     if (!e) return
     e.started = false
     e.cmd = undefined
-    e.term.write(`\r\n\x1b[2m[셸이 끝났어요 · 코드 ${code}]\x1b[0m\r\n`)
+    e.term.write(`\r\n\x1b[2m[${metas[tabId]?.info?.kind === 'ssh' ? '연결이 끊겼어요' : '셸이 끝났어요'} · 코드 ${code}]\x1b[0m\r\n`)
     setMeta(tabId, { exited: code })
   })
   // 테마를 바꾸면 터미널 색도 따라간다
@@ -165,8 +166,6 @@ function wire(): void {
 const LONG_MS = 10_000
 const longMs = (): number => (window as { __termLongMs?: number }).__termLongMs ?? LONG_MS
 const QUIET_MS = 800
-/** 줄 끝이 프롬프트 기호 (PS C:\x> · C:\x> · user@host:~$ · % · ❯ …) */
-const PROMPT_END = /[>$#%❯➜λ»]$/
 /** 프롬프트 뒤의 명령 글자 */
 const AFTER_PROMPT = /^(?:PS [^>]*>|[A-Za-z]:\\[^>]*>|.*?[$#%❯➜λ»])\s?(.*)$/
 
@@ -343,7 +342,8 @@ export function attach(tabId: string, host: HTMLElement, focus: boolean): () => 
   e.fit.fit()
   const ro = new ResizeObserver(refit)
   ro.observe(host)
-  void start(e)
+  // 끝난 셸·SSH는 다시 붙일 때 저절로 띄우지 않는다 (사람이 Enter·Restart로)
+  if (metas[tabId]?.exited === undefined) void start(e)
   if (focus) requestAnimationFrame(() => focusTab(tabId))
   return () => {
     cancelAnimationFrame(frame)

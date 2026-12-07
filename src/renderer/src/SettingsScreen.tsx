@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react'
 import { ACTIONS, DEFAULT_KEYMAP, DROPDOWN_HEIGHT, DROPDOWN_WIDTH, effectiveKeymap, THEMES, type ActionId, type Settings } from '@shared/keymap'
-import type { AppInfo, McpInfo, ShellOption, UpdateState } from '@shared/types'
+import type { AppInfo, McpInfo, McpLogEntry, ShellOption, SshHost, SshHostDef, UpdateState } from '@shared/types'
 import { eventToBinding, formatBinding, IS_MAC } from './keys'
-import { BrandMark, CopyIcon, XIcon } from './icons'
+import { BrandMark, CopyIcon, EditIcon, GlobeIcon, PlusIcon, XIcon } from './icons'
+import { tagClass } from './ssh-ui'
 
 // 설정: 창을 꽉 채우는 층. Esc로 닫는다. OS 기본 고르기(<select>)·체크박스 대신 앱 부품(칸 고르기·스위치)만 쓴다
 
-type Section = 'general' | 'window' | 'shortcuts' | 'mcp' | 'about'
+type Section = 'general' | 'window' | 'shortcuts' | 'ssh' | 'mcp' | 'about'
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'general', label: 'General' },
   { id: 'window', label: 'Window' },
   { id: 'shortcuts', label: 'Shortcuts' },
+  { id: 'ssh', label: 'SSH' },
   { id: 'mcp', label: 'MCP' },
   { id: 'about', label: 'About' },
 ]
@@ -60,8 +62,9 @@ function Percent({ value, range, onChange }: { value: number; range: { min: numb
   )
 }
 
-export function SettingsScreen({ settings, info, update, onClose }: { settings: Settings; info: AppInfo | null; update: UpdateState | null; onClose: () => void }): React.JSX.Element {
+export function SettingsScreen({ section: initial, settings, info, update, onClose }: { section?: string; settings: Settings; info: AppInfo | null; update: UpdateState | null; onClose: () => void }): React.JSX.Element {
   const [section, setSection] = useState<Section>(() => {
+    if (SECTIONS.some((s) => s.id === initial)) return initial as Section
     try {
       const v = localStorage.getItem(SECTION_KEY) as Section | null
       return SECTIONS.some((s) => s.id === v) ? v! : 'general'
@@ -223,7 +226,8 @@ export function SettingsScreen({ settings, info, update, onClose }: { settings: 
               </>
             )}
 
-            {section === 'mcp' && <McpSection />}
+            {section === 'ssh' && <SshSection />}
+            {section === 'mcp' && <McpSection settings={settings} set={(patch) => void set(patch)} />}
 
             {section === 'about' && (
               <>
@@ -273,18 +277,31 @@ function updateNote(u: UpdateState | null): string {
   }
 }
 
-const MCP_TOOLS: [string, string][] = [
-  ['list_projects', '프로젝트와 탭·서비스 수'],
-  ['list_tabs', '셸 탭 목록 (셸이 떠 있는지)'],
-  ['read_tab', '셸 탭의 최근 출력. cursor로 새로 나온 것만'],
-  ['list_services', '서비스 상태·다시 띄운 횟수·오류 패턴에 걸린 줄'],
-  ['service_logs', '서비스 로그. grep으로 거르기'],
+const MCP_TOOLS: [string, string, 'READ' | 'WRITE'][] = [
+  ['list_projects', '프로젝트와 탭·서비스 수', 'READ'],
+  ['list_tabs', '셸·SSH 탭 목록 (셸이 떠 있는지, 사람이 언제 쳤는지)', 'READ'],
+  ['read_tab', '탭의 최근 출력. cursor로 새로 나온 것만', 'READ'],
+  ['list_services', '서비스 상태·다시 띄운 횟수·오류 패턴에 걸린 줄', 'READ'],
+  ['service_logs', '서비스 로그. grep으로 거르기', 'READ'],
+  ['list_ssh_hosts', 'SSH 호스트 별칭과 표시만 (사용자·키는 주지 않음)', 'READ'],
+  ['run_command', '탭에 명령을 넣고 프롬프트로 돌아올 때까지 기다려 출력을 돌려줘요', 'WRITE'],
+  ['send_keys', '돌고 있는 프로그램에 글자·키 (y/n, Ctrl+C)', 'WRITE'],
+  ['open_tab', 'MCP 셸 탭 열기 (보고 있는 탭은 그대로)', 'WRITE'],
+  ['start/stop/restart_service', '서비스 켜고 끄기', 'WRITE'],
 ]
 
-function McpSection(): React.JSX.Element {
+const RESULT_CLASS: Record<McpLogEntry['result'], string> = { ok: 'ok', 'new-tab': 'warn', timeout: 'warn', blocked: 'bad', error: 'bad' }
+const RESULT_LABEL: Record<McpLogEntry['result'], string> = { ok: 'OK', 'new-tab': 'NEW TAB', timeout: 'TIMEOUT', blocked: 'BLOCKED', error: 'ERROR' }
+
+function McpSection({ settings, set }: { settings: Settings; set: (patch: Partial<Settings>) => void }): React.JSX.Element {
   const [mcp, setMcp] = useState<McpInfo | null>(null)
+  const [log, setLog] = useState<McpLogEntry[]>([])
   const [copied, setCopied] = useState(false)
   useEffect(() => void window.api.mcpInfo().then(setMcp), [])
+  useEffect(() => {
+    void window.api.mcpLog().then(setLog)
+    return window.api.onMcpLogged((e) => setLog((l) => [...l, e].slice(-200)))
+  }, [])
   const copy = (): void => {
     if (!mcp) return
     void navigator.clipboard.writeText(mcp.command).then(() => {
@@ -296,7 +313,7 @@ function McpSection(): React.JSX.Element {
     <>
       <div>
         <h1>MCP</h1>
-        <p className="lead">Claude Code·whenchat 같은 에이전트가 이 앱의 셸 탭과 서비스를 읽어요. 앱이 켜져 있을 때만 동작하고, 지금은 읽기만 해요.</p>
+        <p className="lead">Claude Code·whenchat 같은 에이전트가 이 앱의 탭과 서비스를 읽고, 허용하면 명령도 보내요. 앱이 켜져 있을 때만 동작해요.</p>
       </div>
       <div className="set-group">
         <Row title="Register in Claude Code" note="터미널에서 한 번 실행하면 모든 폴더에서 써요. 이미 등록했다면 claude mcp remove --scope user whenterminal 뒤에 다시">
@@ -316,13 +333,159 @@ function McpSection(): React.JSX.Element {
         </Row>
       </div>
       <div className="set-group">
+        <div className="ghead" style={{ paddingLeft: 0 }}>Permissions</div>
+        <Row title="Read tabs and services" note="늘 켜져 있어요 (출력·로그·상태를 읽기만)">
+          <span className="st ok">ON</span>
+        </Row>
+        <Row title="Run commands and control services" note="run_command·send_keys·open_tab·서비스 켜고 끄기. 사람이 5초 안에 친 탭에는 넣지 않고 새 탭을 열어요">
+          <Switch on={settings.mcpWrite} label="쓰기 허용" onChange={(mcpWrite) => set({ mcpWrite })} />
+        </Row>
+        <Row title="Allow writes to SSH tabs" note="원격 서버에 명령이 가요. 꼭 필요할 때만 켜세요">
+          <Switch on={settings.mcpSshWrite} label="SSH 탭 쓰기 허용" onChange={(mcpSshWrite) => set({ mcpSshWrite })} />
+        </Row>
+      </div>
+      <div className="set-group">
+        <div className="ghead" style={{ paddingLeft: 0 }}>MCP log</div>
+        {log.length === 0 ? (
+          <span className="muted" style={{ padding: '8px 0' }}>아직 MCP가 쓰기 도구로 한 일이 없어요. 앱을 다시 켜면 지워져요.</span>
+        ) : (
+          <div className="mcp-log">
+            {[...log].reverse().map((e, i) => (
+              <div key={`${e.at}-${i}`} className="mcp-log-row">
+                <span className="mono muted">{new Date(e.at).toLocaleTimeString([], { hour12: false })}</span>
+                <span>{e.client}</span>
+                <code>{e.tool}</code>
+                <span className="mcp-log-target" title={`${e.target} · ${e.detail}${e.note ? ` — ${e.note}` : ''}`}>
+                  {e.target} · <span className="mono">{e.detail}</span>
+                </span>
+                <span className={`st ${RESULT_CLASS[e.result]}`}>{RESULT_LABEL[e.result]}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="set-group">
         <div className="ghead" style={{ paddingLeft: 0 }}>Tools</div>
-        {MCP_TOOLS.map(([name, note]) => (
+        {MCP_TOOLS.map(([name, note, kind]) => (
           <Row key={name} title={name} note={note}>
-            <span className="st">READ</span>
+            <span className={`st ${kind === 'WRITE' ? (settings.mcpWrite ? 'warn' : '') : 'ok'}`}>{kind === 'WRITE' && !settings.mcpWrite ? 'OFF' : kind}</span>
           </Row>
         ))}
       </div>
+    </>
+  )
+}
+
+const EMPTY_HOST: Partial<SshHostDef> = { alias: '', hostname: '', user: '', identityFile: '', jump: '' }
+
+/** SSH: ~/.ssh/config 호스트(보기·표시만)와 앱에서 더한 호스트(더하기·고치기·지우기) */
+function SshSection(): React.JSX.Element {
+  const [hosts, setHosts] = useState<(SshHost & { line: string })[]>([])
+  const [editing, setEditing] = useState<{ prev?: string; def: Partial<SshHostDef> } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [armed, setArmed] = useState<string | null>(null)
+  const reload = (): void => void window.api.sshHosts().then(setHosts)
+  useEffect(reload, [])
+
+  const save = async (): Promise<void> => {
+    if (!editing) return
+    const d = editing.def
+    try {
+      await window.api.sshSaveHost({ ...d, port: d.port ? Number(d.port) : undefined }, editing.prev)
+      setEditing(null)
+      setError(null)
+      reload()
+    } catch (err) {
+      setError(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err))
+    }
+  }
+  const tag = (alias: string, current: string | undefined): void => {
+    const order = ['', 'PROD', 'STAGING', 'DEV']
+    const next = order[(order.indexOf(current ?? '') + 1) % order.length]
+    void window.api.sshSetTag(alias, next).then(reload)
+  }
+  const field = (k: keyof SshHostDef, label: string, placeholder: string, note?: string): React.JSX.Element => (
+    <label className="form-row">
+      <span className="form-label">{label}</span>
+      <span className="field">
+        <input className="mono" value={String(editing?.def[k] ?? '')} placeholder={placeholder} onChange={(e) => setEditing((x) => (x ? { ...x, def: { ...x.def, [k]: e.target.value } } : x))} />
+      </span>
+      {note && <span className="form-note">{note}</span>}
+    </label>
+  )
+
+  return (
+    <>
+      <div>
+        <h1>SSH</h1>
+        <p className="lead">SSH 탭은 시스템 OpenSSH(ssh)로 접속해요. 비밀번호는 저장하지 않아요. 키와 ssh-agent를 쓰세요.</p>
+      </div>
+      <div className="set-group">
+        <div className="ghead" style={{ paddingLeft: 0 }}>
+          Hosts
+          <span className="sp" />
+        </div>
+        {hosts.length === 0 && <span className="muted" style={{ padding: '8px 0' }}>~/.ssh/config에도, 앱에도 호스트가 없어요.</span>}
+        {hosts.map((h) => (
+          <div key={h.alias} className="set-row">
+            <GlobeIcon className="ico sm" />
+            <div className="label">
+              <b>{h.alias}</b>
+              <span className="mono">
+                {h.line} · {h.source === 'config' ? '~/.ssh/config' : 'app'}
+              </span>
+            </div>
+            <button type="button" className={`st ${tagClass(h.tag)}`} title="누를 때마다 표시를 바꿔요 (없음 → PROD → STAGING → DEV)" onClick={() => tag(h.alias, h.tag)}>
+              {h.tag ?? 'NO TAG'}
+            </button>
+            {h.source === 'app' && (
+              <>
+                <button type="button" className="ibtn" aria-label="고치기" title="고치기" onClick={() => setEditing({ prev: h.alias, def: { ...h } })}>
+                  <EditIcon className="ico sm" />
+                </button>
+                <button
+                  type="button"
+                  className={`btn sm ${armed === h.alias ? 'armed' : ''}`}
+                  onClick={() => {
+                    if (armed !== h.alias) return setArmed(h.alias)
+                    setArmed(null)
+                    void window.api.sshRemoveHost(h.alias).then(reload)
+                  }}
+                >
+                  {armed === h.alias ? 'Delete?' : 'Delete'}
+                </button>
+              </>
+            )}
+          </div>
+        ))}
+        {!editing && (
+          <div style={{ paddingTop: 10 }}>
+            <button type="button" className="btn sm" onClick={() => setEditing({ def: { ...EMPTY_HOST } })}>
+              <PlusIcon className="ico sm" />
+              Add host
+            </button>
+          </div>
+        )}
+      </div>
+      {editing && (
+        <div className="set-group card" style={{ padding: '14px 16px', gap: 10 }}>
+          {field('alias', 'Alias', 'staging-api', '탭 이름과 MCP에 보이는 이름')}
+          {field('hostname', 'Host', 'staging.example.internal')}
+          {field('user', 'User', 'deploy')}
+          {field('port', 'Port', '22')}
+          {field('identityFile', 'Key file', '~/.ssh/id_ed25519')}
+          {field('jump', 'Jump host', 'bastion', '-J로 거쳐 가요')}
+          {error && <div className="set-error">{error}</div>}
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <button type="button" className="btn sm" onClick={() => (setEditing(null), setError(null))}>
+              Cancel
+            </button>
+            <button type="button" className="btn sm primary" onClick={() => void save()}>
+              Save
+            </button>
+          </div>
+        </div>
+      )}
     </>
   )
 }

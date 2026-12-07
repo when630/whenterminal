@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ACTIONS, THEMES, type ActionId } from '@shared/keymap'
-import { HOME_PROJECT_ID, serviceTermId, type BranchInfo, type ShellOption } from '@shared/types'
+import { HOME_PROJECT_ID, serviceTermId, type BranchInfo, type ShellOption, type SshHost, type TabDef } from '@shared/types'
 import { useAppInfo, useAppState, useKeymap, useMode, useServiceStates, useSettings, useTheme, useUpdate } from './state'
 import { actionFor } from './keys'
 import { disposeTab, focusTab, setActiveTab, setKeymap, setNamer, useTabMetas } from './terminals'
@@ -11,7 +11,8 @@ import { Palette, type PaletteItem } from './Palette'
 import { SettingsScreen } from './SettingsScreen'
 import { ServicesPane } from './ServicesPane'
 import { chipClass, STATUS_LABEL } from './services-ui'
-import { FolderIcon, HomeIcon, PaletteIcon, PlayIcon, PlusIcon, RestartIcon, StopIcon, TerminalIcon } from './icons'
+import { FolderIcon, GlobeIcon, HomeIcon, PaletteIcon, PlayIcon, PlusIcon, RestartIcon, StopIcon, TerminalIcon } from './icons'
+import { TabIcon } from './Header'
 
 const CONFIRM_MS = 3000
 
@@ -26,8 +27,15 @@ export function App(): React.JSX.Element {
   const svcStates = useServiceStates()
   useTheme(settings)
 
-  const [palette, setPalette] = useState<'all' | 'projects' | null>(null)
+  const [palette, setPalette] = useState<'all' | 'projects' | 'ssh' | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  /** 설정을 열 때 바로 보일 묶음 (SSH 호스트 더하기 등) */
+  const [settingsSection, setSettingsSection] = useState<string | undefined>(undefined)
+  /** 분할: 옆 칸에 보일 탭과, 지금 탭(활성 칸)이 어느 쪽인지 */
+  const [split, setSplit] = useState<{ other: string; side: 'left' | 'right' } | null>(null)
+  const [hosts, setHosts] = useState<(SshHost & { line: string })[]>([])
+  /** 바로 앞에 보던 탭 (분할을 켤 때 옆 칸에) */
+  const lastTab = useRef<string | null>(null)
   const [finding, setFinding] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [armed, setArmed] = useState<{ key: string; at: number } | null>(null)
@@ -40,10 +48,34 @@ export function App(): React.JSX.Element {
   const tab = project?.tabs.find((t) => t.id === project.activeTab) ?? project?.tabs[0]
   const mac = info?.platform === 'darwin'
   const sidebar = mode === 'window' && settings.sidebar
+  const otherTab = split && tab && split.other !== tab.id ? project?.tabs.find((t) => t.id === split.other) : undefined
 
   useEffect(() => void window.api.shells().then(setShells), [])
   useEffect(() => setKeymap(keymap), [keymap])
   useEffect(() => setActiveTab(tab?.id ?? null), [tab?.id])
+  // 바로 앞에 보던 탭을 기억한다 (분할을 켤 때 옆 칸에 놓을 것)
+  const prevTab = useRef<string | null>(null)
+  useEffect(() => {
+    if (prevTab.current && prevTab.current !== tab?.id) lastTab.current = prevTab.current
+    prevTab.current = tab?.id ?? null
+  }, [tab?.id])
+  // 옆 칸의 탭이 닫혔거나 다른 프로젝트로 옮겼으면 분할을 푼다.
+  // 두 칸을 맞바꾸는 동안(메인이 새 활성 탭을 돌려주기 전)은 잠깐 옆 칸 = 지금 탭이므로 그것만으로는 풀지 않는다
+  useEffect(() => {
+    if (split && project && !project.tabs.some((t) => t.id === split.other)) setSplit(null)
+  }, [split, project])
+  // MCP가 쓰기 도구로 한 일은 아래 줄에 잠깐 보인다
+  useEffect(
+    () =>
+      window.api.onMcpLogged((e) =>
+        setFlash({ text: `MCP · ${e.tool} · ${e.target}${e.detail ? ` · ${e.detail}` : ''}${e.note ? ` — ${e.note}` : ''}`, bad: e.result === 'blocked' || e.result === 'error' }),
+      ),
+    [],
+  )
+  // SSH 호스트 목록은 팔레트를 열 때 새로 읽는다 (~/.ssh/config가 바뀌었을 수 있다)
+  useEffect(() => {
+    if (palette === 'ssh' || palette === 'all') void window.api.sshHosts().then(setHosts)
+  }, [palette])
   useEffect(() => {
     setNamer((tabId) => {
       const p = state?.projects.find((x) => x.tabs.some((t) => t.id === tabId))
@@ -135,10 +167,32 @@ export function App(): React.JSX.Element {
   const newTab = (shell?: ShellOption['id']): void => {
     if (project) void window.api.addTab(project.id, shell)
   }
+  /** 탭 고르기: 분할 중에 옆 칸의 탭을 고르면 두 칸을 맞바꾼다 */
+  const selectTab = (id: string): void => {
+    if (split && tab && id === split.other) setSplit({ other: tab.id, side: split.side === 'left' ? 'right' : 'left' })
+    void window.api.selectTab(id)
+    requestAnimationFrame(() => focusTab(id))
+  }
+  const toggleSplit = (): void => {
+    if (split) return setSplit(null)
+    if (!project || !tab) return
+    const candidates = project.tabs.filter((t) => t.id !== tab.id)
+    const other = candidates.find((t) => t.id === lastTab.current) ?? candidates[0]
+    if (other) return setSplit({ other: other.id, side: 'left' })
+    // 탭이 하나뿐이면 새 셸 탭을 열어 오른쪽에 (지금 탭은 왼쪽 칸으로)
+    setSplit({ other: tab.id, side: 'right' })
+    newTab()
+  }
+  /** 분할 칸 옮기기: 그쪽이 옆 칸이면 활성을 그리로 */
+  const focusPane = (side: 'left' | 'right'): void => {
+    if (!split || !tab) return
+    if (split.side === side) return focusTab(tab.id)
+    selectTab(split.other)
+  }
   const stepTab = (dir: 1 | -1): void => {
     if (!project || !tab || project.tabs.length < 2) return
     const i = project.tabs.findIndex((t) => t.id === tab.id)
-    void window.api.selectTab(project.tabs[(i + dir + project.tabs.length) % project.tabs.length].id)
+    selectTab(project.tabs[(i + dir + project.tabs.length) % project.tabs.length].id)
   }
   const stepProject = (dir: 1 | -1): void => {
     if (!state || !project || state.projects.length < 2) return
@@ -182,6 +236,14 @@ export function App(): React.JSX.Element {
         return setSettingsOpen((o) => !o)
       case 'services':
         return project ? void window.api.openServices(project.id) : undefined
+      case 'sshHosts':
+        return setPalette((p) => (p === 'ssh' ? null : 'ssh'))
+      case 'splitToggle':
+        return toggleSplit()
+      case 'paneLeft':
+        return focusPane('left')
+      case 'paneRight':
+        return focusPane('right')
       case 'summon':
         return void window.api.hideWindow()
     }
@@ -197,7 +259,7 @@ export function App(): React.JSX.Element {
       // 설정 층은 스스로 키를 받는다 (설정 열고 닫기만 여기서)
       if (settingsOpen && id !== 'openSettings') return
       const own = (e.target as HTMLElement | null)?.closest?.('[data-keys-own]')
-      if (own && id !== 'palette' && id !== 'projectPicker') return
+      if (own && id !== 'palette' && id !== 'projectPicker' && id !== 'sshHosts') return
       e.preventDefault()
       e.stopPropagation()
       runRef.current(id)
@@ -218,13 +280,36 @@ export function App(): React.JSX.Element {
     }))
     const addItem: PaletteItem = { id: 'action:addProject', group: 'Projects', label: 'Add project…', keys: keymap.addProject, icon: <PlusIcon className="ico sm" />, run: addProject }
     if (palette === 'projects') return [...projectItems, addItem]
+    const sshItems: PaletteItem[] = [
+      ...hosts.map((h) => ({
+        id: `ssh:${h.alias}`,
+        group: 'SSH',
+        label: `${palette === 'ssh' ? '' : 'SSH · '}${h.alias}${h.tag ? `  ${h.tag}` : ''}`,
+        detail: `${h.line}${h.source === 'config' ? ' · ~/.ssh/config' : ''}`,
+        icon: <GlobeIcon className="ico sm" />,
+        run: () => {
+          if (project) void window.api.sshOpen(project.id, h.alias)
+        },
+      })),
+      {
+        id: 'ssh:add',
+        group: 'SSH',
+        label: 'Add SSH host…',
+        icon: <PlusIcon className="ico sm" />,
+        run: () => {
+          setSettingsSection('ssh')
+          setSettingsOpen(true)
+        },
+      },
+    ]
+    if (palette === 'ssh') return sshItems
     const tabItems: PaletteItem[] = state.projects.flatMap((p) =>
       p.tabs.map((t) => ({
         id: `tab:${t.id}`,
         group: 'Tabs',
         label: `${tabTitle(t, metas[t.id])} · ${p.name}`,
-        icon: <TerminalIcon className="ico sm" />,
-        run: () => void window.api.selectTab(t.id),
+        icon: <TabIcon tab={t} />,
+        run: () => selectTab(t.id),
       })),
     )
     const actionItems: PaletteItem[] = ACTIONS.filter((a) => a.scope === 'app' && a.id !== 'palette' && a.id !== 'addProject').map((a) => ({
@@ -274,8 +359,8 @@ export function App(): React.JSX.Element {
       label: `Theme: ${t.label}`,
       run: () => void window.api.setSettings({ theme: t.id }),
     }))
-    return [...tabItems, ...projectItems, addItem, ...serviceItems, ...actionItems, ...shellItems, ...themeItems]
-  }, [state, metas, keymap, palette, shells, svcStates, project]) // eslint-disable-line react-hooks/exhaustive-deps
+    return [...tabItems, ...projectItems, addItem, ...serviceItems, ...sshItems, ...actionItems, ...shellItems, ...themeItems]
+  }, [state, metas, keymap, palette, shells, svcStates, project, hosts, split, tab]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 드롭다운 아래 가장자리를 끌어 높이를 바꾼다
   const onGrip = (down: React.MouseEvent): void => {
@@ -305,6 +390,36 @@ export function App(): React.JSX.Element {
 
   if (!state || !project) return <div className="app" />
 
+  /** 탭 하나의 칸. active가 아니면(분할의 옆 칸) 찾기·포커스를 받지 않는다 */
+  function renderPane(t: TabDef, active: boolean): React.JSX.Element {
+    if (t.kind === 'services')
+      return (
+        <ServicesPane
+          key={`svc:${project!.id}`}
+          project={project!}
+          states={svcStates}
+          finding={active && finding}
+          onFindOpen={() => setFinding(true)}
+          onFindClose={() => setFinding(false)}
+          adding={active && addingService}
+          onAddDone={() => setAddingService(false)}
+        />
+      )
+    return (
+      <TerminalPane
+        key={t.id}
+        project={project!}
+        tab={t}
+        meta={metas[t.id]}
+        tag={t.kind === 'ssh' ? state!.sshTags[t.host ?? ''] : undefined}
+        focus={active && !palette && !settingsOpen}
+        finding={active && finding}
+        onFindOpen={() => setFinding(true)}
+        onFindClose={() => setFinding(false)}
+      />
+    )
+  }
+
   const armedTab = armed?.key.startsWith('tab:') ? armed.key.slice(4) : null
   const armedProject = armed?.key.startsWith('project:') ? armed.key.slice(8) : null
 
@@ -316,15 +431,15 @@ export function App(): React.JSX.Element {
         project={project}
         metas={metas}
         services={svcStates}
+        tags={state.sshTags}
+        split={otherTab ? { other: otherTab.id } : null}
+        onToggleSplit={toggleSplit}
         branch={branch}
         armedClose={armedTab}
         renaming={renaming}
         sidebar={sidebar}
         onPickProject={() => setPalette('projects')}
-        onSelectTab={(id) => {
-          void window.api.selectTab(id)
-          requestAnimationFrame(() => focusTab(id))
-        }}
+        onSelectTab={selectTab}
         onCloseTab={closeTab}
         onNewTab={() => newTab()}
         onRename={setRenaming}
@@ -346,38 +461,22 @@ export function App(): React.JSX.Element {
             services={svcStates}
             armedRemove={armedProject}
             onSelectProject={(id) => void window.api.selectProject(id)}
-            onSelectTab={(id) => {
-              void window.api.selectTab(id)
-              requestAnimationFrame(() => focusTab(id))
-            }}
+            onSelectTab={selectTab}
             onRemoveProject={removeProject}
             onMoveProject={(id, before) => void window.api.moveProject(id, before)}
             onAddProject={addProject}
             onSettings={() => setSettingsOpen(true)}
           />
         )}
-        {tab?.kind === 'services' ? (
-          <ServicesPane
-            key={project.id}
-            project={project}
-            states={svcStates}
-            finding={finding}
-            onFindOpen={() => setFinding(true)}
-            onFindClose={() => setFinding(false)}
-            adding={addingService}
-            onAddDone={() => setAddingService(false)}
-          />
+        {tab && otherTab ? (
+          <div className={`panes ${split?.side === 'left' ? '' : 'rev'}`}>
+            <div className="pane-slot active">{renderPane(tab, true)}</div>
+            <div className="pane-slot idle" onMouseDownCapture={() => selectTab(otherTab.id)}>
+              {renderPane(otherTab, false)}
+            </div>
+          </div>
         ) : tab ? (
-          <TerminalPane
-            key={tab.id}
-            project={project}
-            tab={tab}
-            meta={metas[tab.id]}
-            focus={!palette && !settingsOpen}
-            finding={finding}
-            onFindOpen={() => setFinding(true)}
-            onFindClose={() => setFinding(false)}
-          />
+          renderPane(tab, true)
         ) : (
           <main className="pane card">
             <div className="empty">
@@ -422,7 +521,7 @@ export function App(): React.JSX.Element {
       {palette && (
         <Palette
           items={paletteItems}
-          placeholder={palette === 'projects' ? 'Switch project' : 'Type a command, tab or project'}
+          placeholder={palette === 'projects' ? 'Switch project' : palette === 'ssh' ? 'Connect SSH host' : 'Type a command, tab or project'}
           onClose={() => {
             setPalette(null)
             refocus()
@@ -431,11 +530,13 @@ export function App(): React.JSX.Element {
       )}
       {settingsOpen && (
         <SettingsScreen
+          section={settingsSection}
           settings={settings}
           info={info}
           update={update}
           onClose={() => {
             setSettingsOpen(false)
+            setSettingsSection(undefined)
             refocus()
           }}
         />

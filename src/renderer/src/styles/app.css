@@ -967,3 +967,76 @@ textarea.field.area {
   font-size: 12.5px;
   user-select: text;
 }
+
+/* ── 분할: 탭 둘을 나란히. 활성 칸만 테두리 포인트색, 옆 칸은 흐리게 (누르면 그 칸이 활성) ── */
+.panes {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+}
+.panes.rev {
+  flex-direction: row-reverse;
+}
+.pane-slot {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+.pane-slot > .pane {
+  flex: 1;
+}
+.pane-slot.active > .card,
+.pane-slot.active > .svc-pane > .card {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+.pane-slot.idle > * {
+  opacity: 0.72;
+  transition: opacity var(--t-fast) var(--ease-io);
+}
+.pane-slot.idle:hover > * {
+  opacity: 0.9;
+}
+
+/* SSH 탭 머리: 원격이라는 걸 늘 보이게 (표시가 PROD면 빨강, STAGING이면 주황 바탕) */
+.pbar.ssh-bar {
+  background: var(--surface-dim);
+}
+.pbar.ssh-bar.warn {
+  background: var(--warn-dim);
+}
+.pbar.ssh-bar.bad {
+  background: var(--bad-dim);
+}
+.pbar.ssh-bar b {
+  color: var(--text);
+}
+
+/* 설정 MCP 기록 */
+.mcp-log {
+  display: flex;
+  flex-direction: column;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.mcp-log-row {
+  display: grid;
+  grid-template-columns: 82px 110px 120px minmax(0, 1fr) 86px;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  font-size: 12.5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+.mcp-log-row .st {
+  justify-content: center;
+}
+.mcp-log-target {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-group.card {
+  display: flex;
+  flex-direction: column;
+}

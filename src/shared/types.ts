@@ -12,16 +12,37 @@ export interface ShellOption {
 }
 
 /** 탭 종류: 셸 하나, 또는 그 프로젝트의 서비스 목록(프로젝트마다 하나). SSH는 M3 */
-export type TabKind = 'shell' | 'services'
+export type TabKind = 'shell' | 'services' | 'ssh'
 
 export interface TabDef {
   id: string
   kind: TabKind
-  /** 직접 붙인 이름 (없으면 셸 이름) */
+  /** 직접 붙인 이름 (없으면 셸 이름·호스트 별칭) */
   title?: string
   /** 이 탭의 셸 (없으면 설정의 기본 셸) */
   shell?: TerminalShell
+  /** SSH 탭이 붙는 호스트 (SshHost.alias) */
+  host?: string
+  /** MCP가 연 탭 (탭에 MCP 표시, run_command가 다시 쓴다) */
+  by?: 'mcp'
 }
+
+/** SSH 호스트. config는 ~/.ssh/config의 Host 줄(별칭으로 ssh), app은 앱에서 더한 것(인자로 바꿔 띄운다) */
+export interface SshHost {
+  alias: string
+  source: 'config' | 'app'
+  hostname?: string
+  user?: string
+  port?: number
+  identityFile?: string
+  /** 점프 호스트 (-J) */
+  jump?: string
+  /** PROD·STAGING 같은 표시 (앱 데이터 sshTags) */
+  tag?: string
+}
+
+/** 앱에서 더한 호스트 (저장 모양) */
+export type SshHostDef = Omit<SshHost, 'source' | 'tag'>
 
 /** 늘 켜 두는 프로세스 하나의 정의 (앱 데이터에만 저장한다. 회사 저장소에 개인 파일을 두지 않게) */
 export interface ServiceDef {
@@ -74,6 +95,10 @@ export interface Project {
 export interface AppState {
   projects: Project[]
   activeProject: string
+  /** 앱에서 더한 SSH 호스트 */
+  sshHosts: SshHostDef[]
+  /** 호스트 별칭 → 표시 (config 호스트에도 붙인다) */
+  sshTags: Record<string, string>
 }
 
 /** 프로젝트 없이 쓰는 기본 묶음 (사용자 폴더). 지울 수 없다 */
@@ -83,9 +108,22 @@ export const HOME_PROJECT_ID = 'home'
 export interface PtyInfo {
   /** 표시 이름 (pwsh · Git Bash …) */
   shell: string
-  kind: TerminalShell
+  kind: TerminalShell | 'ssh'
   cwd: string
   pid: number
+}
+
+/** MCP가 쓰기 도구로 한 일 (설정 MCP 화면의 기록) */
+export interface McpLogEntry {
+  at: number
+  /** 부른 클라이언트 (claude-code 등) */
+  client: string
+  tool: string
+  /** 프로젝트 / 탭 · 서비스 */
+  target: string
+  detail: string
+  result: 'ok' | 'new-tab' | 'timeout' | 'blocked' | 'error'
+  note?: string
 }
 
 export type WindowMode = 'dropdown' | 'window'
@@ -156,6 +194,12 @@ export const IPC = {
   serviceClearAlert: 'service:clear-alert',
   servicesOpen: 'services:open',
   mcpInfo: 'mcp:info',
+  mcpLog: 'mcp:log',
+  sshHosts: 'ssh:hosts',
+  sshOpen: 'ssh:open',
+  sshSaveHost: 'ssh:save-host',
+  sshRemoveHost: 'ssh:remove-host',
+  sshSetTag: 'ssh:set-tag',
   // 메인 → 렌더러
   ptyData: 'pty:data',
   ptyExit: 'pty:exit',
@@ -167,6 +211,7 @@ export const IPC = {
   navigate: 'app:navigate',
   openSettings: 'app:open-settings',
   serviceState: 'service:state',
+  mcpLogged: 'mcp:logged',
 } as const
 
 /** 서비스 화면의 xterm id (셸 탭 id와 겹치지 않게) */

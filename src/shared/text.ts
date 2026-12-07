@@ -29,3 +29,6 @@ export function tailLines(raw: string, n: number): string[] {
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
   return lines.slice(-n)
 }
+
+/** 줄 끝이 프롬프트 기호 (PS C:\x> · C:\x> · user@host:~$ · % · ❯ …). 셸 통합 없이 명령이 끝났는지 볼 때 (렌더러 명령 끝남 알림·MCP run_command) */
+export const PROMPT_END = /[>$#%❯➜λ»]$/

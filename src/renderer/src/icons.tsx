@@ -63,6 +63,18 @@ export const HomeIcon = svg(
   </>,
 )
 export const PaletteIcon = svg(<path d="M4 6h16M4 12h10M4 18h7" />)
+export const GlobeIcon = svg(
+  <>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20" />
+  </>,
+)
+export const SplitIcon = svg(
+  <>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <path d="M12 3v18" />
+  </>,
+)
 export const ActivityIcon = svg(<path d="M22 12h-4l-3 9L9 3l-3 9H2" />)
 export const PlayIcon = svg(<polygon points="6 4 20 12 6 20 6 4" />)
 export const StopIcon = svg(<rect x="5" y="5" width="14" height="14" rx="2" />)

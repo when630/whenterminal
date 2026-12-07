@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { HOME_PROJECT_ID, type AppState, type ServiceState } from '@shared/types'
 import type { TabMeta } from './terminals'
-import { tabTitle } from './Header'
+import { TabIcon, tabTitle } from './Header'
 import { worstDot } from './services-ui'
-import { ActivityIcon, HomeIcon, PlusIcon, SettingsIcon, TerminalIcon, XIcon } from './icons'
+import { HomeIcon, PlusIcon, SettingsIcon, XIcon } from './icons'
 
 // 일반 창의 왼쪽: 프로젝트 목록. 지금 프로젝트는 아래에 탭을 펼친다. 줄을 끌어다 놓아 순서를 바꾼다
 
@@ -80,13 +80,14 @@ export function Sidebar({ state, metas, services, armedRemove, onSelectProject, 
             {on &&
               p.tabs.map((t) => (
                 <button key={t.id} type="button" className="row sub" onClick={() => onSelectTab(t.id)} aria-current={t.id === p.activeTab}>
-                  {t.kind === 'services' ? <ActivityIcon className="ico sm" /> : <TerminalIcon className="ico sm" />}
+                  <TabIcon tab={t} />
                   <span className="name" style={{ color: t.id === p.activeTab ? 'var(--text)' : undefined }}>
                     {tabTitle(t, metas[t.id])}
                   </span>
                   {t.kind === 'services' && p.services.length > 0 && <span className={`dot ${worstDot(p.services.map((x) => services[x.id]))}`} />}
                   {metas[t.id]?.done && <span className="dot lime" />}
-                  {metas[t.id]?.exited !== undefined && <span className="meta">EXITED</span>}
+                  {t.by === 'mcp' && <span className="meta">MCP</span>}
+                  {metas[t.id]?.exited !== undefined && <span className="meta">{t.kind === 'ssh' ? 'DISCONNECTED' : 'EXITED'}</span>}
                 </button>
               ))}
           </div>

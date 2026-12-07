@@ -64,13 +64,13 @@ export const HomeIcon = svg(
 )
 export const PaletteIcon = svg(<path d="M4 6h16M4 12h10M4 18h7" />)
 
-/** 앱 표시: 먹색 틀 + 안개색 $ + 라임 _ (build/icon.svg와 같은 모양) */
+/** 앱 표시: 먹색 틀 + 안개색 ⌄ + 라임 _ (build/icon.svg와 같은 모양) */
 export function BrandMark({ size = 22 }: { size?: number }): React.JSX.Element {
   return (
     <svg width={size} height={size} viewBox="100 100 824 824" aria-hidden="true">
       <rect x="100" y="100" width="824" height="824" rx="185" fill="#151A21" />
-      <path d="M548 372C520 337 472 322 422 322C352 322 304 360 304 416C304 474 354 494 422 510C494 527 546 550 546 610C546 670 492 702 422 702C362 702 316 680 290 645M422 262V762" fill="none" stroke="#E8ECF0" strokeWidth="80" strokeLinecap="round" strokeLinejoin="round" />
-      <rect x="610" y="640" width="200" height="72" rx="36" fill="#C6EE3A" />
+      <path d="M272 400L400 528L528 400" fill="none" stroke="#E8ECF0" strokeWidth="92" strokeLinecap="round" strokeLinejoin="round" />
+      <rect x="600" y="640" width="200" height="72" rx="36" fill="#C6EE3A" />
     </svg>
   )
 }

@@ -34,14 +34,14 @@ const withViewBox = (svg, box) => svg.replace(/viewBox="[^"]*"/, `viewBox="${box
 /** 트레이: 틀이 칸을 가득 채우게 (아이콘을 그냥 줄이면 둘레 여백까지 줄어 16px에서 흐리다) */
 const traySvg = (svg) => withViewBox(svg, '100 100 824 824')
 
-/** macOS 템플릿: 틀을 빼고 기호($·_)만 검정으로, 기호가 칸을 채우게 */
+/** macOS 템플릿: 틀을 빼고 기호(⌄·_)만 검정으로, 기호가 칸을 채우게. 기호는 x 226~800, y 354~712 → 가운데 (513, 533) */
 function templateSvg(svg) {
   const glyph = svg
     .split('\n')
-    .filter((l) => /<path|<rect x="610"/.test(l))
-    .map((l) => l.replace(/(stroke|fill)="#[0-9A-Fa-f]{6}"/g, (m, k) => (m.includes('none') ? m : `${k}="#000"`)))
+    .filter((l) => /<path|<rect x="600"/.test(l))
+    .map((l) => l.replace(/(stroke|fill)="#[0-9A-Fa-f]{6}"/g, '$1="#000"'))
     .join('\n')
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="230 212 600 600">\n${glyph}\n</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="213 233 600 600">\n${glyph}\n</svg>`
 }
 
 const TRAY_SIZES = [

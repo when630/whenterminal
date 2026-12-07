@@ -53,6 +53,34 @@
   color-scheme: dark;
 }
 
+/* 강조색 (설정 accent → :root[data-accent], lime은 속성 없음). 테마와 따로 --lime·--on-lime·--accent·--sel 넷만 바꾼다. 값은 whencode tokens.css와 같다 */
+:root[data-accent='sky'][data-theme='fog'],
+:root[data-accent='sky']:not([data-theme]) {
+  --lime: #7cc4ff;
+  --on-lime: #06223a;
+  --accent: #1f5f99;
+  --sel: #cfe6fb;
+}
+:root[data-accent='sky'][data-theme='fog-dark'] {
+  --lime: #7cc4ff;
+  --on-lime: #06223a;
+  --accent: #7cc4ff;
+  --sel: #1d2b3a;
+}
+:root[data-accent='violet'][data-theme='fog'],
+:root[data-accent='violet']:not([data-theme]) {
+  --lime: #b9a2ff;
+  --on-lime: #1d1240;
+  --accent: #5b3fc4;
+  --sel: #e3dafc;
+}
+:root[data-accent='violet'][data-theme='fog-dark'] {
+  --lime: #b9a2ff;
+  --on-lime: #1d1240;
+  --accent: #b9a2ff;
+  --sel: #2a2440;
+}
+
 :root {
   --ok-dim: color-mix(in srgb, var(--success) 15%, transparent);
   --bad-dim: color-mix(in srgb, var(--danger) 12%, transparent);

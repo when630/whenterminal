@@ -12,8 +12,8 @@ import type { ProjectStore } from './store'
 // - 사람이 최근 5초 안에 친 탭에는 넣지 않는다: run_command는 같은 프로젝트에 새 탭을 열어 거기서 돌리고, send_keys는 거절
 // - MCP가 연 탭은 TabDef.by='mcp'(탭에 MCP 표시)이고, 사람이 보고 있는 탭·프로젝트를 바꾸지 않는다
 // - 한 일은 모두 MCP 기록에 남는다 (설정 MCP 화면, 아래 줄 안내)
-// 명령이 끝났는지는 셸 통합 없이 본다: 출력이 0.8초 잠잠하고 마지막 줄이 프롬프트면 끝 (렌더러 명령 끝남 알림과 같은 규칙).
-// 그래서 종료 코드는 모른다 (셸 통합 OSC 133은 M4)
+// 명령이 끝났는지: 셸 통합(OSC 133)이 있는 셸(pwsh·bash·zsh)은 D 표시(+ 다음 프롬프트의 B)로 보고 종료 코드도 받는다.
+// 표시가 없는 셸(cmd·WSL·SSH 원격)은 추측: 출력이 0.8초 잠잠하고 마지막 줄이 프롬프트면 끝, 종료 코드는 null
 
 const HUMAN_MS = 5_000
 const QUIET_MS = 800
@@ -21,6 +21,16 @@ const FIRST_PROMPT_MS = 10_000
 const RUN_DEFAULT_S = 60
 const RUN_MAX_S = 600
 const OUTPUT_LINES = 400
+
+interface Waited {
+  done: boolean
+  exited: boolean
+  /** 셸 통합으로 받은 종료 코드 */
+  code?: number
+  /** 셸 통합으로 안 명령 출력의 처음(C)·끝(D) 위치 */
+  from?: number
+  to?: number
+}
 
 interface Deps {
   store: ProjectStore
@@ -81,24 +91,35 @@ export function agentRoutes(d: Deps): Record<string, PostRoute> {
    * 출력이 잠잠해지고 마지막 줄이 프롬프트일 때까지 기다린다. since 뒤의 줄이 minLines보다 적으면 아직 아니다
    * (명령을 넣은 직후에는 메아리된 명령 줄 하나뿐이다)
    */
-  const waitPrompt = (tabId: string, since: number, timeoutMs: number, minLines: number): Promise<{ done: boolean; exited: boolean }> =>
+  const waitPrompt = (tabId: string, since: number, timeoutMs: number, minLines: number): Promise<Waited> =>
     new Promise((resolve) => {
       let quiet: ReturnType<typeof setTimeout> | undefined
-      const finish = (r: { done: boolean; exited: boolean }): void => {
+      const finish = (r: Waited): void => {
         clearTimeout(quiet)
         clearTimeout(limit)
         off()
         resolve(r)
       }
-      const check = (): void => {
+      const check = (quietNow: boolean): void => {
         if (!d.ptys.isAlive(tabId)) return finish({ done: true, exited: true })
+        // 셸 통합: 명령의 D(끝) 뒤에 다음 프롬프트의 B가 왔거나, D 뒤로 잠잠하면 끝
+        const marks = d.ptys.marksSince(tabId, since)
+        const dMark = marks.find((m) => m.kind === 'D')
+        if (dMark && (quietNow || marks.some((m) => m.kind === 'B' && m.pos > dMark.pos))) {
+          const cMark = marks.find((m) => m.kind === 'C' && m.pos < dMark.pos)
+          return finish({ done: true, exited: false, code: dMark.code, from: cMark?.pos, to: dMark.pos })
+        }
+        if (!quietNow) return
+        // 표시가 없는 셸: 잠잠하고 마지막 줄이 프롬프트면 끝 (셸 통합 셸이라도 첫 프롬프트를 기다릴 때는 이쪽)
+        if (d.ptys.integrated(tabId) && minLines > 1) return
         const lines = toLines(d.ptys.rawSince(tabId, since))
         while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
         if (lines.length >= minLines && PROMPT_END.test(lines[lines.length - 1].trimEnd())) finish({ done: true, exited: false })
       }
       const arm = (): void => {
+        check(false)
         clearTimeout(quiet)
-        quiet = setTimeout(check, QUIET_MS)
+        quiet = setTimeout(() => check(true), QUIET_MS)
       }
       const off = d.ptys.watch(tabId, arm)
       const limit = setTimeout(() => finish({ done: false, exited: !d.ptys.isAlive(tabId) }), timeoutMs)
@@ -167,10 +188,19 @@ export function agentRoutes(d: Deps): Record<string, PostRoute> {
         const since = d.ptys.total(t.id)
         if (!d.ptys.writeAgent(t.id, `${command}\r`)) throw new Error('셸에 글자를 넣지 못했어요')
         const r = await waitPrompt(t.id, since, timeout, 2)
-        const lines = toLines(d.ptys.rawSince(t.id, since))
-        while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
-        // 첫 줄은 메아리된 명령, 끝났으면 마지막 줄은 새 프롬프트
-        let output = lines.slice(1, r.done && !r.exited ? -1 : undefined)
+        let output: string[]
+        if (r.to !== undefined) {
+          // 셸 통합: C(명령 시작)~D(끝) 사이가 출력. C가 없는 셸(PSReadLine 없는 PowerShell 등)은 메아리된 명령 줄을 뺀다
+          output = toLines(d.ptys.rawRange(t.id, r.from ?? since, r.to))
+          if (r.from === undefined) output = output.slice(1)
+          while (output.length && !output[output.length - 1].trim()) output.pop()
+          while (output.length && !output[0].trim()) output.shift()
+        } else {
+          const lines = toLines(d.ptys.rawSince(t.id, since))
+          while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
+          // 첫 줄은 메아리된 명령, 끝났으면 마지막 줄은 새 프롬프트
+          output = lines.slice(1, r.done && !r.exited ? -1 : undefined)
+        }
         const truncated = output.length > OUTPUT_LINES
         if (truncated) output = output.slice(-OUTPUT_LINES)
         const result = {
@@ -182,12 +212,14 @@ export function agentRoutes(d: Deps): Record<string, PostRoute> {
           truncated,
           cursor: d.ptys.total(t.id),
           durationMs: Date.now() - started,
-          exitCode: null,
+          exitCode: r.code ?? null,
+          shellIntegration: d.ptys.integrated(t.id),
           ...(created ? { newTab: true } : {}),
           ...(r.done ? {} : { hint: `아직 끝나지 않았어요 (${timeout / 1000}초). 명령은 계속 돌아요. read_tab에 since: cursor로 이어 읽거나 send_keys로 Ctrl+C를 보내세요` }),
           ...(note ? { note } : {}),
         }
-        return logged(ctx, 'run_command', tabLabel(p, t), command, r.done ? (note ? 'new-tab' : 'ok') : 'timeout', result, note)
+        const status: McpLogEntry['result'] = !r.done ? 'timeout' : r.code !== undefined && r.code !== 0 ? 'error' : note ? 'new-tab' : 'ok'
+        return logged(ctx, 'run_command', tabLabel(p, t), command, status, result, r.code !== undefined && r.code !== 0 ? `exit ${r.code}${note ? ` · ${note}` : ''}` : note)
       } finally {
         running.delete(t.id)
       }

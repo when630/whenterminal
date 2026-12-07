@@ -3,7 +3,7 @@ import { ACTIONS, THEMES, type ActionId } from '@shared/keymap'
 import { HOME_PROJECT_ID, serviceTermId, type BranchInfo, type ShellOption, type SshHost, type TabDef } from '@shared/types'
 import { useAppInfo, useAppState, useKeymap, useMode, useServiceStates, useSettings, useTheme, useUpdate } from './state'
 import { actionFor } from './keys'
-import { disposeTab, focusTab, setActiveTab, setKeymap, setNamer, useTabMetas } from './terminals'
+import { disposeTab, focusTab, jumpCommand, lastOutput, rerunLast, setActiveTab, setKeymap, setNamer, useTabMetas } from './terminals'
 import { Header, tabTitle } from './Header'
 import { Sidebar } from './Sidebar'
 import { TerminalPane } from './TerminalPane'
@@ -244,9 +244,31 @@ export function App(): React.JSX.Element {
         return focusPane('left')
       case 'paneRight':
         return focusPane('right')
+      case 'prevCommand':
+      case 'nextCommand':
+      case 'copyOutput':
+      case 'rerunCommand':
+        return commandAction(id)
       case 'summon':
         return void window.api.hideWindow()
     }
+  }
+  /** 명령 단위 동작: 셸 통합이 있는 셸(pwsh·bash·zsh)에서만 명령 위치를 안다 */
+  function commandAction(id: 'prevCommand' | 'nextCommand' | 'copyOutput' | 'rerunCommand'): void {
+    if (!tab || tab.kind === 'services') return
+    if (!metas[tab.id]?.integrated) return setFlash({ text: '이 셸은 셸 통합이 없어서 명령 위치를 몰라요 (pwsh·bash·zsh에서 돼요. 설정 General의 Shell integration)' })
+    if (id === 'prevCommand' || id === 'nextCommand') {
+      if (!jumpCommand(tab.id, id === 'prevCommand' ? -1 : 1)) setFlash({ text: id === 'prevCommand' ? '더 앞 명령이 없어요' : '더 뒤 명령이 없어요' })
+      return
+    }
+    if (id === 'copyOutput') {
+      const out = lastOutput(tab.id)
+      if (!out) return setFlash({ text: '끝난 명령이 아직 없어요' })
+      void navigator.clipboard.writeText(out.text).then(() => setFlash({ text: `${out.command || '마지막 명령'}의 출력을 복사했어요 (${out.text ? out.text.split('\n').length : 0}줄${out.code ? ` · exit ${out.code}` : ''})` }))
+      return
+    }
+    const ran = rerunLast(tab.id)
+    setFlash(ran ? { text: `다시 실행했어요: ${ran}` } : { text: '다시 실행할 명령이 없거나 아직 돌고 있어요' })
   }
   const runRef = useRef(runAction)
   runRef.current = runAction

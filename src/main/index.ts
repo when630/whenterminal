@@ -403,6 +403,7 @@ function bootstrap(): void {
   ptys = new PtyManager(
     (tabId, data) => send(IPC.ptyData, tabId, data),
     (tabId, code) => send(IPC.ptyExit, tabId, code),
+    () => ({ enabled: settingsStore.get().shellIntegration, dir: join(app.getPath('userData'), 'shell-integration') }),
   )
   appWindow = new AppWindow(() => settingsStore.get(), join(__dirname, '../preload/index.cjs'), join(__dirname, '../renderer/index.html'), resource('icon.png'))
   updater = new Updater(

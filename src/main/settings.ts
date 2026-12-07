@@ -1,7 +1,8 @@
 import { app } from 'electron'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ACTIONS, DEFAULT_SETTINGS, DROPDOWN_HEIGHT, DROPDOWN_WIDTH, THEMES, type Keymap, type Settings } from '@shared/keymap'
+import { readJson } from './output'
+import { ACCENTS, ACTIONS, DEFAULT_SETTINGS, DROPDOWN_HEIGHT, DROPDOWN_WIDTH, THEMES, type Keymap, type Settings } from '@shared/keymap'
 import type { TerminalShell } from '@shared/types'
 
 // userData/settings.json. 예전 에이전트 앱(0.59 이하)과 파일 이름이 같으므로 version이 없으면 예전 형식으로 보고
@@ -31,6 +32,8 @@ export function sanitize(raw: unknown): Settings {
   return {
     version: 1,
     theme: THEMES.some((t) => t.id === r.theme) ? (r.theme as Settings['theme']) : d.theme,
+    accent: ACCENTS.some((a) => a.id === r.accent) ? (r.accent as Settings['accent']) : d.accent,
+    shellIntegration: bool('shellIntegration'),
     terminalShell: shell,
     startMode: r.startMode === 'window' ? 'window' : 'dropdown',
     dropdownWidth: clamp(r.dropdownWidth, DROPDOWN_WIDTH, d.dropdownWidth),
@@ -51,12 +54,7 @@ export class SettingsStore {
   private value: Settings
 
   constructor() {
-    let raw: unknown
-    try {
-      if (existsSync(this.file)) raw = JSON.parse(readFileSync(this.file, 'utf8'))
-    } catch {
-      raw = undefined
-    }
+    const raw = readJson(this.file)
     this.value = sanitize(raw)
   }
 

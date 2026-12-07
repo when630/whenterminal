@@ -124,7 +124,7 @@ export function Header({ mode, mac, project, metas, services, tags, split, onTog
                 <span>{tabTitle(tab, meta)}</span>
               )}
               {tab.kind === 'services' && project.services.length > 0 && <span className={`dot ${worstDot(project.services.map((x) => services[x.id]))}`} />}
-              {meta?.done && !on && <span className="dot lime" title="명령이 끝났어요" />}
+              {meta?.done && !on && <span className={`dot ${meta.failed ? 'warn' : 'lime'}`} title={meta.failed ? '명령이 실패했어요' : '명령이 끝났어요'} />}
               {tab.kind === 'ssh' && tags[tab.host ?? ''] && <span className={`st ${tagClass(tags[tab.host ?? ''])}`}>{tags[tab.host ?? '']}</span>}
               {tab.by === 'mcp' && <span className="st info" title="MCP가 연 탭이에요">MCP</span>}
               {split && split.other === tab.id && <span className="st" title="옆 칸에 떠 있어요">SPLIT</span>}

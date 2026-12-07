@@ -1,8 +1,9 @@
 import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
+import { readJson } from './output'
 import { HOME_PROJECT_ID, type AppState, type Project, type ServiceDef, type SshHostDef, type TabDef, type TerminalShell } from '@shared/types'
 
 // userData/terminal.json: 프로젝트와 탭 구성. 셸 출력·상태는 저장하지 않는다 (다시 켜면 탭을 열 때 새 셸)
@@ -79,12 +80,7 @@ export class ProjectStore {
   private state: AppState
 
   constructor(private readonly onChange: (state: AppState) => void) {
-    let raw: Partial<AppState> = {}
-    try {
-      if (existsSync(this.file)) raw = JSON.parse(readFileSync(this.file, 'utf8'))
-    } catch {
-      raw = {}
-    }
+    const raw = (readJson(this.file) ?? {}) as Partial<AppState>
     const projects = (Array.isArray(raw.projects) ? raw.projects : []).map(sanitizeProject).filter((p): p is Project => !!p)
     if (!projects.some((p) => p.id === HOME_PROJECT_ID)) {
       // 처음 켰을 때는 Home에 셸 탭 하나로 시작한다

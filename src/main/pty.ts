@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { PtyInfo, ShellOption, TerminalShell } from '@shared/types'
 import { killTree, OutputLog } from './output'
+import { withShellIntegration } from './shell-integration'
 
 // 셸 탭 하나 = node-pty 셸 하나 (tabId로 구분). 진짜 셸이라 색·커서·대화형 입력(로그인·비밀번호·vim)이 그대로 된다.
 // 셸은 탭을 닫거나 프로젝트를 빼거나 앱을 끝낼 때까지 산다. 숨기거나 다른 탭·프로젝트로 옮겨도 그대로 돈다
@@ -123,9 +124,29 @@ interface Term {
   pty: IPty
   info: PtyInfo
   log: OutputLog
+  /** 셸 통합 표시(OSC 133)를 받은 적이 있다 */
+  integrated: boolean
+  /** 받은 표시와 그 끝 위치(log.total 기준). 최근 400개 */
+  marks: ShellMark[]
+  /** 끝나지 않은 표시가 걸친 출력 조각 */
+  scan: string
   /** 앱이 끝낸 셸 (셸을 바꿀 때 등): 남은 출력·종료를 렌더러에 보내지 않는다 */
   closed?: boolean
 }
+
+/** 셸 통합 표시 하나 (A 프롬프트 시작 · B 입력 시작 · C 명령 시작 · D 명령 끝 + 종료 코드) */
+export interface ShellMark {
+  kind: 'A' | 'B' | 'C' | 'D'
+  code?: number
+  /** 표시가 끝난 위치 (log.total 기준) */
+  pos: number
+}
+
+const MARK_RE = /\x1b\]133;([^\x07\x1b]*)(?:\x07|\x1b\\)/g
+
+/** xterm이 스스로 보내는 답 (PSReadLine 등이 커서 위치를 묻는다). 이것만으로 된 입력은 사람이 친 것이 아니다 */
+// eslint-disable-next-line no-control-regex
+const AUTO_REPLY = /^(?:\x1b\[[0-9;?>]*[cRnIOt]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+$/
 
 export class PtyManager {
   private terms = new Map<string, Term>()
@@ -137,6 +158,8 @@ export class PtyManager {
   constructor(
     private readonly onData: (tabId: string, data: string) => void,
     private readonly onExit: (tabId: string, code: number) => void,
+    /** 셸 통합을 붙일지와 스크립트를 둘 폴더 (설정 shellIntegration, userData/shell-integration) */
+    private readonly integration: () => { enabled: boolean; dir: string } = () => ({ enabled: false, dir: '' }),
   ) {}
 
   /** 살아 있으면 그대로, 없으면 새로 띄운다. 지금까지의 출력을 함께 돌려준다. 떠 있는 셸이 고른 셸과 다르면 끝내고 새로 */
@@ -148,7 +171,10 @@ export class PtyManager {
       return { ...live.info, buffer: live.log.text }
     }
     if (live) this.close(tabId)
-    return this.spawn(tabId, sh.file, sh.args, cwd, cols, rows, { shell: sh.label, kind: sh.id })
+    const env = { ...process.env, TERM_PROGRAM: 'WHENTERMINAL', COLORTERM: 'truecolor' } as Record<string, string>
+    const { enabled, dir } = this.integration()
+    const spec = withShellIntegration({ id: sh.id, file: sh.file, args: sh.args, env }, enabled, dir)
+    return this.spawn(tabId, spec.file, spec.args, cwd, cols, rows, { shell: sh.label, kind: sh.id }, spec.env)
   }
 
   /** SSH 탭: 시스템 ssh를 띄운다. 떠 있으면 그대로 */
@@ -161,15 +187,16 @@ export class PtyManager {
     return this.spawn(tabId, file, args, homedir(), cols, rows, { shell: `ssh ${alias}`, kind: 'ssh' })
   }
 
-  private spawn(tabId: string, file: string, args: string[], cwd: string, cols: number, rows: number, info: Pick<PtyInfo, 'shell' | 'kind'>): PtyInfo & { buffer: string } {
+  private spawn(tabId: string, file: string, args: string[], cwd: string, cols: number, rows: number, info: Pick<PtyInfo, 'shell' | 'kind'>, envIn?: Record<string, string>): PtyInfo & { buffer: string } {
     // 사용자의 평소 셸이라 환경 변수는 그대로 넘긴다
-    const env = { ...process.env, TERM_PROGRAM: 'WHENTERMINAL', COLORTERM: 'truecolor' } as Record<string, string>
+    const env = envIn ?? ({ ...process.env, TERM_PROGRAM: 'WHENTERMINAL', COLORTERM: 'truecolor' } as Record<string, string>)
     const p = spawnPty(file, args, { name: 'xterm-256color', cols: Math.max(cols, 20), rows: Math.max(rows, 4), cwd: existsSync(cwd) ? cwd : process.cwd(), env, useConpty: true })
-    const term: Term = { pty: p, info: { ...info, cwd, pid: p.pid }, log: new OutputLog(SCROLLBACK) }
+    const term: Term = { pty: p, info: { ...info, cwd, pid: p.pid }, log: new OutputLog(SCROLLBACK), integrated: false, marks: [], scan: '' }
     this.terms.set(tabId, term)
     p.onData((d) => {
       if (term.closed) return
       term.log.push(d)
+      this.scanMarks(term, d)
       this.onData(tabId, d)
       this.watchers.get(tabId)?.forEach((fn) => fn())
     })
@@ -181,11 +208,47 @@ export class PtyManager {
     return { ...term.info, buffer: '' }
   }
 
-  /** 화면에서 친 글자 (사람) */
+  /** 출력에서 셸 통합 표시를 찾아 위치와 함께 적는다. 표시가 출력 조각 경계에 걸치면 다음 조각과 이어 본다 */
+  private scanMarks(term: Term, d: string): void {
+    const text = term.scan + d
+    const base = term.log.total - text.length
+    let end = 0
+    for (const m of text.matchAll(MARK_RE)) {
+      const [kind, arg] = m[1].split(';')
+      if (kind !== 'A' && kind !== 'B' && kind !== 'C' && kind !== 'D') continue
+      const code = kind === 'D' && arg !== undefined && /^-?\d+$/.test(arg.trim()) ? Number(arg.trim()) : undefined
+      term.marks.push({ kind, ...(code === undefined ? {} : { code }), pos: base + m.index + m[0].length })
+      term.integrated = true
+      end = m.index + m[0].length
+    }
+    if (term.marks.length > 400) term.marks.splice(0, term.marks.length - 400)
+    const open = text.lastIndexOf('\x1b]133;')
+    term.scan = open >= end && text.length - open < 200 ? text.slice(open) : ''
+  }
+
+  /** 셸 통합 표시를 받은 셸인지 */
+  integrated(tabId: string): boolean {
+    return this.terms.get(tabId)?.integrated ?? false
+  }
+
+  /** pos 뒤에 끝난 표시들 */
+  marksSince(tabId: string, pos: number): ShellMark[] {
+    return (this.terms.get(tabId)?.marks ?? []).filter((m) => m.pos > pos)
+  }
+
+  /** from~to 사이의 원문 (log.total 기준, 남아 있는 것만) */
+  rawRange(tabId: string, from: number, to: number): string {
+    const log = this.terms.get(tabId)?.log
+    if (!log) return ''
+    const start = log.total - log.text.length
+    return log.text.slice(Math.max(0, from - start), Math.max(0, to - start))
+  }
+
+  /** 화면에서 친 글자 (사람). 터미널이 셸의 물음에 스스로 하는 답(커서 위치 ESC[…R, 장치 속성 ESC[…c, 포커스 ESC[I·O, OSC 답)은 사람으로 세지 않는다 */
   write(termId: string, data: string): void {
     const t = this.terms.get(termId)
     if (!t) return
-    this.human.set(termId, Date.now())
+    if (!AUTO_REPLY.test(data)) this.human.set(termId, Date.now())
     t.pty.write(data)
   }
 

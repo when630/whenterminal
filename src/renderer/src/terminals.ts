@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { Terminal, type ILink, type ITheme } from '@xterm/xterm'
+import { Terminal, type ILink, type IMarker, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -7,6 +7,7 @@ import '@xterm/xterm/css/xterm.css'
 import { DEFAULT_KEYMAP, type Keymap } from '@shared/keymap'
 import type { PtyInfo } from '@shared/types'
 import { PROMPT_END } from '@shared/text'
+import { applyMark, enterPressed, failed, guessing, initialCmdState, parseMark, quietSettled, type CmdState, type Done } from '@shared/osc133'
 import { actionFor, IS_MAC } from './keys'
 import { onWindowShown } from './window-shown'
 
@@ -24,6 +25,10 @@ export interface TabMeta {
   exited?: number
   /** 오래 돈 명령이 끝났는데 아직 보지 않았다 */
   done?: boolean
+  /** 그 명령이 실패했다 (셸 통합으로 받은 종료 코드가 0이 아님) */
+  failed?: boolean
+  /** 셸 통합 표시를 받은 셸 (명령 위치·종료 코드를 안다) */
+  integrated?: boolean
   /** 셸을 띄우지 못했다 */
   error?: string
 }
@@ -36,8 +41,14 @@ interface Entry {
   el: HTMLDivElement
   opened: boolean
   started: boolean
-  /** Enter로 시작한 명령 (끝남 감지용) */
-  cmd?: { text: string; at: number }
+  /** 명령 끝남 판정 상태 (셸 통합 표시 + 표시 없는 셸의 추측, @shared/osc133) */
+  cmd: CmdState
+  /** 셸 통합으로 안 명령들: 시작(C) 줄·끝(D) 줄·글자·종료 코드. 최근 200개 */
+  commands: { start: IMarker; end?: IMarker; text: string; code?: number }[]
+  /** 지난 출력을 다시 그리는 중 (그 안의 표시로는 끝남을 알리지 않는다) */
+  replaying?: boolean
+  /** 마지막 프롬프트 끝(B 표시) 자리: 명령 글자는 여기부터 C까지 화면에서 읽는다 */
+  promptEnd?: { marker: IMarker; x: number }
   /** 지난 Enter 뒤로 친 글자 (화면에 아직 안 찍혔을 때 명령 이름 대신) */
   typed: string
   quiet?: ReturnType<typeof setTimeout>
@@ -137,13 +148,13 @@ function wire(): void {
     const e = entries.get(tabId)
     if (!e || e.loading) return
     e.term.write(data)
-    if (e.cmd) watchQuiet(e)
+    if (guessing(e.cmd)) watchQuiet(e)
   })
   window.api.onPtyExit((tabId, code) => {
     const e = entries.get(tabId)
     if (!e) return
     e.started = false
-    e.cmd = undefined
+    e.cmd = initialCmdState()
     e.term.write(`\r\n\x1b[2m[${metas[tabId]?.info?.kind === 'ssh' ? '연결이 끊겼어요' : '셸이 끝났어요'} · 코드 ${code}]\x1b[0m\r\n`)
     setMeta(tabId, { exited: code })
   })
@@ -159,9 +170,9 @@ function wire(): void {
   onWindowShown((shown) => entries.forEach((e) => (e.term.options.cursorBlink = shown)))
 }
 
-// ── 오래 돈 명령이 끝나면 알림 ─────────────────────────────
-// 셸 통합 없이: Enter로 명령을 시작하고, 출력이 잠잠해졌을 때 커서 줄이 프롬프트처럼 보이면 끝난 것으로 본다.
-// 서버처럼 계속 도는 명령은 프롬프트로 돌아오지 않으니 알리지 않는다. 셸 통합(OSC 133)은 M4
+// ── 명령 끝남: 셸 통합(OSC 133)이 있으면 셸이 알려 주는 C(시작)·D(끝, 종료 코드)를, 없으면 추측 ──
+// 추측: Enter로 시작하고, 출력이 잠잠해졌을 때 커서 줄이 프롬프트처럼 보이면 끝. 서버처럼 계속 도는 명령은 알리지 않는다.
+// 오래(10초 넘게) 돈 명령이 끝났는데 그 탭을 보고 있지 않으면 탭 점·알림. 실패(종료 코드 ≠ 0)면 경고색·COMMAND FAILED
 
 const LONG_MS = 10_000
 const longMs = (): number => (window as { __termLongMs?: number }).__termLongMs ?? LONG_MS
@@ -185,20 +196,76 @@ function onInput(e: Entry, d: string): void {
   e.typed = ''
   // 전체 화면 프로그램(vim·less …) 안의 Enter는 명령이 아니다
   if (e.term.buffer.active.type !== 'normal') return
-  const text = AFTER_PROMPT.exec(cursorLine(e.term))?.[1]?.trim() || typed
-  e.cmd = text ? { text, at: Date.now() } : undefined
+  // 화면의 프롬프트 뒤 글자가 정확하다(방향키·기록으로 고친 것까지). 다만 빨리 치면 Enter 순간 아직 다 안 그려졌으니,
+  // 친 글자가 화면 글자로 시작하면서 더 길면 친 글자를 쓴다
+  const screen = AFTER_PROMPT.exec(cursorLine(e.term))?.[1]?.trim() ?? ''
+  const text = typed && typed.length > screen.length && typed.startsWith(screen) ? typed : screen || typed
+  e.cmd = enterPressed(e.cmd, text, Date.now())
 }
 
 function watchQuiet(e: Entry): void {
   if (e.quiet) clearTimeout(e.quiet)
   e.quiet = setTimeout(() => {
     e.quiet = undefined
-    const cmd = e.cmd
-    if (!cmd || e.term.buffer.active.type !== 'normal' || !PROMPT_END.test(cursorLine(e.term).trimEnd())) return
-    e.cmd = undefined
-    const ms = Date.now() - cmd.at - QUIET_MS
-    if (ms >= longMs()) commandDone(e, cmd.text, ms)
+    const promptLike = e.term.buffer.active.type === 'normal' && PROMPT_END.test(cursorLine(e.term).trimEnd())
+    const r = quietSettled(e.cmd, promptLike, Date.now(), QUIET_MS)
+    e.cmd = r.state
+    if (r.done) finished(e, r.done)
   }, QUIET_MS)
+}
+
+/** 셸 통합 표시 하나 */
+function onMark(e: Entry, data: string): void {
+  const m = parseMark(data)
+  if (!m) return
+  const r = applyMark(e.cmd, m, Date.now(), e.replaying)
+  e.cmd = r.state
+  if (!metas[e.tabId]?.integrated) setMeta(e.tabId, { integrated: true })
+  if (e.replaying) return
+  if (m.kind === 'B') {
+    e.promptEnd?.marker.dispose()
+    const marker = e.term.registerMarker(0)
+    e.promptEnd = marker ? { marker, x: e.term.buffer.active.cursorX } : undefined
+  } else if (m.kind === 'C') {
+    // 명령 글자: 프롬프트 끝(B)부터 지금(C) 줄까지 화면에 그려진 것 (Enter 순간 읽은 것보다 정확하다)
+    const screen = commandText(e)
+    if (screen && r.state.cmd) r.state.cmd.text = screen
+    const start = e.term.registerMarker(0)
+    if (start) {
+      e.commands.push({ start, text: r.state.cmd?.text ?? '' })
+      if (e.commands.length > 200) e.commands.shift()?.start.dispose()
+    }
+  } else if (m.kind === 'D') {
+    const last = e.commands[e.commands.length - 1]
+    if (last && !last.end) {
+      last.end = e.term.registerMarker(0)
+      last.code = m.code
+      // 스크롤 막대 옆에 명령마다 점: 성공 초록 · 실패 빨강 (명령을 찾아가기 쉽게)
+      const css = getComputedStyle(document.documentElement)
+      const color = css.getPropertyValue(m.code !== undefined && m.code !== 0 ? '--danger' : '--success').trim() || '#888888'
+      e.term.registerDecoration({ marker: last.start, overviewRulerOptions: { color, position: 'left' } })
+    }
+  }
+  if (r.done) finished(e, r.done)
+}
+
+/** 프롬프트 끝(B)부터 커서 줄까지의 글자. 긴 명령이 여러 줄로 접혔으면 이어 붙인다 */
+function commandText(e: Entry): string {
+  const pe = e.promptEnd
+  if (!pe || pe.marker.line < 0) return ''
+  const buf = e.term.buffer.active
+  const end = buf.baseY + buf.cursorY
+  let text = ''
+  for (let y = pe.marker.line; y <= end; y++) {
+    const line = buf.getLine(y)
+    if (!line) break
+    if (y > pe.marker.line && !line.isWrapped) {
+      // 접힌 줄이 아니면 명령은 앞 줄에서 끝났다 (C가 줄바꿈 뒤에 오는 셸)
+      break
+    }
+    text += line.translateToString(true, y === pe.marker.line ? pe.x : 0)
+  }
+  return text.trim()
 }
 
 const duration = (ms: number): string => {
@@ -206,10 +273,48 @@ const duration = (ms: number): string => {
   return s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`
 }
 
-function commandDone(e: Entry, text: string, ms: number): void {
+function finished(e: Entry, d: Done): void {
+  if (d.ms < longMs()) return
   if (document.hasFocus() && activeTab === e.tabId) return
-  setMeta(e.tabId, { done: true })
-  void window.api.notifyDone(e.tabId, `COMMAND DONE · ${nameOf(e.tabId)}`, `${text.slice(0, 120)} · ${duration(ms)}`)
+  const bad = failed(d)
+  setMeta(e.tabId, { done: true, failed: bad })
+  void window.api.notifyDone(e.tabId, `${bad ? 'COMMAND FAILED' : 'COMMAND DONE'} · ${nameOf(e.tabId)}`, `${d.text.slice(0, 120)} · ${duration(d.ms)}${bad ? ` · exit ${d.code}` : ''}`)
+}
+
+// ── 명령 단위 동작 (셸 통합이 있는 셸에서만) ──
+
+/** 화면을 앞·뒤 명령의 시작 줄로 옮긴다. 셸 통합이 없거나 더 없으면 false */
+export function jumpCommand(tabId: string, dir: -1 | 1): boolean {
+  const e = entries.get(tabId)
+  if (!e || !e.commands.length) return false
+  const top = e.term.buffer.active.viewportY
+  const lines = e.commands.map((c) => c.start.line).filter((l) => l >= 0)
+  const target = dir < 0 ? [...lines].reverse().find((l) => l < top) : lines.find((l) => l > top)
+  if (target === undefined) return false
+  e.term.scrollToLine(target)
+  return true
+}
+
+/** 끝난 마지막 명령의 출력(시작 C 줄부터 끝 D 줄 앞까지) */
+export function lastOutput(tabId: string): { text: string; command: string; code?: number } | null {
+  const e = entries.get(tabId)
+  const c = e && [...e.commands].reverse().find((x) => x.end && x.start.line >= 0 && x.end.line >= 0)
+  if (!e || !c || !c.end) return null
+  const buf = e.term.buffer.active
+  const lines: string[] = []
+  for (let y = c.start.line; y < c.end.line; y++) lines.push(buf.getLine(y)?.translateToString(true) ?? '')
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
+  return { text: lines.join('\n'), command: c.text, code: c.code }
+}
+
+/** 마지막 명령을 다시 넣는다 (돌고 있는 명령이 있으면 false) */
+export function rerunLast(tabId: string): string | null {
+  const e = entries.get(tabId)
+  const c = e?.commands[e.commands.length - 1]
+  if (!e || !c?.text || e.cmd.cmd?.running) return null
+  window.api.ptyWrite(tabId, `${c.text}\r`)
+  onInput(e, '\r')
+  return c.text
 }
 
 // ── 링크: URL과 파일 경로는 Ctrl(macOS는 ⌘)+클릭만. 그냥 누르면 터미널을 누르는 것과 같다 ──
@@ -250,7 +355,7 @@ function entryOf(tabId: string): Entry {
   // allowProposedApi: 찾기 결과 강조(decorations)에 필요
   // 서비스 로그는 파이프 출력이라 \n만 온다: convertEol로 줄 처음으로 돌려 그린다. 커서도 깜빡이지 않게
   const svc = isService(tabId)
-  const term = new Terminal({ fontFamily: font, fontSize: 13, lineHeight: 1.25, cursorBlink: !svc, convertEol: svc, scrollback: svc ? 20000 : 10000, theme, allowProposedApi: true })
+  const term = new Terminal({ fontFamily: font, fontSize: 13, lineHeight: 1.25, cursorBlink: !svc, convertEol: svc, scrollback: svc ? 20000 : 10000, theme, allowProposedApi: true, ...(svc ? {} : { overviewRulerWidth: 8 }) })
   const fit = new FitAddon()
   const search = new SearchAddon()
   term.loadAddon(fit)
@@ -259,9 +364,14 @@ function entryOf(tabId: string): Entry {
   const el = document.createElement('div')
   el.className = 'term-xterm'
   el.dataset.terminal = tabId
-  const entry: Entry = { tabId, term, fit, search, el, opened: false, started: false, typed: '' }
+  const entry: Entry = { tabId, term, fit, search, el, opened: false, started: false, typed: '', cmd: initialCmdState(), commands: [] }
   if (!document.fonts.check(`13px ${font}`)) applyFont(entry, font)
   term.registerLinkProvider({ provideLinks: (y, cb) => cb(pathLinks(entry, y)) })
+  // 셸 통합 표시 (OSC 133). 화면에는 아무것도 그리지 않는다
+  term.parser.registerOscHandler(133, (data) => {
+    onMark(entry, data)
+    return true
+  })
   term.onData((d) => {
     if (isService(tabId)) return window.api.serviceInput(tabId.slice(SVC.length), d)
     // 셸이 끝난 탭: Enter로 다시 띄운다
@@ -312,7 +422,10 @@ async function start(e: Entry): Promise<void> {
   }
   try {
     const info = await window.api.ptyOpen(e.tabId, e.term.cols, e.term.rows)
-    if (info.buffer) e.term.write(info.buffer)
+    if (info.buffer) {
+      e.replaying = true
+      e.term.write(info.buffer, () => (e.replaying = false))
+    }
     setMeta(e.tabId, { info: { shell: info.shell, kind: info.kind, cwd: info.cwd, pid: info.pid }, exited: undefined, error: undefined })
   } catch (err) {
     e.started = false
@@ -366,7 +479,7 @@ export function restart(tabId: string): void {
   if (!e) return
   e.term.reset()
   e.started = false
-  e.cmd = undefined
+  e.cmd = initialCmdState()
   setMeta(tabId, { exited: undefined })
   void start(e).then(() => focusTab(tabId))
 }
@@ -378,7 +491,7 @@ export async function switchShell(tabId: string, shell: Parameters<typeof window
   if (!e) return
   e.term.reset()
   e.started = false
-  e.cmd = undefined
+  e.cmd = initialCmdState()
   setMeta(tabId, { exited: undefined, info: undefined })
   await start(e)
   focusTab(tabId)

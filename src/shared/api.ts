@@ -1,5 +1,5 @@
 import type { Settings } from './keymap'
-import type { AppInfo, AppState, BranchInfo, McpInfo, PtyInfo, ServiceDef, ServiceState, ShellOption, TerminalShell, UpdateState, WindowMode } from './types'
+import type { AppInfo, AppState, BranchInfo, McpInfo, McpLogEntry, PtyInfo, ServiceDef, ServiceState, ShellOption, SshHost, SshHostDef, TerminalShell, UpdateState, WindowMode } from './types'
 
 // 프리로드가 렌더러에 여는 window.api. 렌더러 타입 검사가 electron을 끌어오지 않도록 여기에 모양만 둔다 (구현은 src/preload/index.ts)
 
@@ -46,8 +46,15 @@ export interface Api {
   clearServiceAlert: (id: string) => Promise<void>
   openServices: (projectId: string) => Promise<string | null>
   mcpInfo: () => Promise<McpInfo>
+  mcpLog: () => Promise<McpLogEntry[]>
+  sshHosts: () => Promise<(SshHost & { line: string })[]>
+  sshOpen: (projectId: string, alias: string) => Promise<string | null>
+  sshSaveHost: (def: Partial<SshHostDef>, previousAlias?: string) => Promise<void>
+  sshRemoveHost: (alias: string) => Promise<void>
+  sshSetTag: (alias: string, tag: string) => Promise<void>
 
   onServiceState: (cb: (s: ServiceState) => void) => Off
+  onMcpLogged: (cb: (e: McpLogEntry) => void) => Off
   onPtyData: (cb: (tabId: string, data: string) => void) => Off
   onPtyExit: (cb: (tabId: string, code: number) => void) => Off
   onState: (cb: (state: AppState) => void) => Off

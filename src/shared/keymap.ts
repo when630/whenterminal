@@ -22,6 +22,10 @@ export type ActionId =
   | 'addProject'
   | 'openSettings'
   | 'services'
+  | 'sshHosts'
+  | 'splitToggle'
+  | 'paneLeft'
+  | 'paneRight'
 
 export type ActionScope = 'system' | 'app'
 
@@ -44,6 +48,10 @@ export const ACTIONS: ActionDef[] = [
   { id: 'prevTab', label: 'Previous tab', scope: 'app', default: 'Ctrl+Shift+Tab' },
   { id: 'renameTab', label: 'Rename tab', scope: 'app', default: '' },
   { id: 'services', label: 'Services', scope: 'app', default: 'Ctrl+Shift+S' },
+  { id: 'sshHosts', label: 'Connect SSH host', scope: 'app', default: 'Ctrl+Shift+O' },
+  { id: 'splitToggle', label: 'Split view on / off', scope: 'app', default: 'Ctrl+Alt+V' },
+  { id: 'paneLeft', label: 'Split view: focus left', scope: 'app', default: 'Ctrl+Alt+H' },
+  { id: 'paneRight', label: 'Split view: focus right', scope: 'app', default: 'Ctrl+Alt+L' },
   { id: 'find', label: 'Find in terminal', scope: 'app', default: 'Ctrl+Shift+F' },
   { id: 'toggleMode', label: 'Dropdown ↔ window', scope: 'app', default: 'Ctrl+Alt+Enter' },
   { id: 'toggleSidebar', label: 'Show / hide sidebar', scope: 'app', default: 'Ctrl+Alt+B' },
@@ -100,6 +108,10 @@ export interface Settings {
   notifyDone: boolean
   /** 서비스가 오류 패턴에 걸리거나 CRASHED가 되면 알림 */
   notifyServices: boolean
+  /** MCP 쓰기 도구(명령 실행·키 보내기·서비스 조작)를 허용 */
+  mcpWrite: boolean
+  /** MCP 쓰기를 SSH 탭에도 허용 (원격 서버에 명령이 간다) */
+  mcpSshWrite: boolean
   /** 바꾼 키만 (빈 문자열이면 키 없음) */
   keymap: Partial<Keymap>
 }
@@ -116,6 +128,8 @@ export const DEFAULT_SETTINGS: Settings = {
   hideTaskbar: false,
   notifyDone: true,
   notifyServices: true,
+  mcpWrite: false,
+  mcpSshWrite: false,
   keymap: {},
 }
 

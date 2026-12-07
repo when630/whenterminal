@@ -1,6 +1,7 @@
 import { spawn as spawnPty, type IPty } from 'node-pty'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { PtyInfo, ShellOption, TerminalShell } from '@shared/types'
 import { killTree, OutputLog } from './output'
@@ -128,6 +129,10 @@ interface Term {
 
 export class PtyManager {
   private terms = new Map<string, Term>()
+  /** 사람이 마지막으로 친 시각 (MCP가 사람이 쓰는 탭에 끼어들지 않게) */
+  private human = new Map<string, number>()
+  /** 출력이 올 때마다 부를 곳 (MCP run_command가 끝남을 기다린다) */
+  private watchers = new Map<string, Set<() => void>>()
 
   constructor(
     private readonly onData: (tabId: string, data: string) => void,
@@ -138,31 +143,88 @@ export class PtyManager {
   open(tabId: string, cwd: string, cols: number, rows: number, shell: TerminalShell): PtyInfo & { buffer: string } {
     const sh = resolveShell(shell)
     const live = this.terms.get(tabId)
-    if (live && (shell === 'auto' || live.info.kind === sh.id)) {
+    if (live && live.info.kind !== 'ssh' && (shell === 'auto' || live.info.kind === sh.id)) {
       this.resize(tabId, cols, rows)
       return { ...live.info, buffer: live.log.text }
     }
     if (live) this.close(tabId)
+    return this.spawn(tabId, sh.file, sh.args, cwd, cols, rows, { shell: sh.label, kind: sh.id })
+  }
+
+  /** SSH 탭: 시스템 ssh를 띄운다. 떠 있으면 그대로 */
+  openSsh(tabId: string, alias: string, file: string, args: string[], cols: number, rows: number): PtyInfo & { buffer: string } {
+    const live = this.terms.get(tabId)
+    if (live) {
+      this.resize(tabId, cols, rows)
+      return { ...live.info, buffer: live.log.text }
+    }
+    return this.spawn(tabId, file, args, homedir(), cols, rows, { shell: `ssh ${alias}`, kind: 'ssh' })
+  }
+
+  private spawn(tabId: string, file: string, args: string[], cwd: string, cols: number, rows: number, info: Pick<PtyInfo, 'shell' | 'kind'>): PtyInfo & { buffer: string } {
     // 사용자의 평소 셸이라 환경 변수는 그대로 넘긴다
     const env = { ...process.env, TERM_PROGRAM: 'WHENTERMINAL', COLORTERM: 'truecolor' } as Record<string, string>
-    const p = spawnPty(sh.file, sh.args, { name: 'xterm-256color', cols: Math.max(cols, 20), rows: Math.max(rows, 4), cwd: existsSync(cwd) ? cwd : process.cwd(), env, useConpty: true })
-    const term: Term = { pty: p, info: { shell: sh.label, kind: sh.id, cwd, pid: p.pid }, log: new OutputLog(SCROLLBACK) }
-    const termId = tabId
-    this.terms.set(termId, term)
+    const p = spawnPty(file, args, { name: 'xterm-256color', cols: Math.max(cols, 20), rows: Math.max(rows, 4), cwd: existsSync(cwd) ? cwd : process.cwd(), env, useConpty: true })
+    const term: Term = { pty: p, info: { ...info, cwd, pid: p.pid }, log: new OutputLog(SCROLLBACK) }
+    this.terms.set(tabId, term)
     p.onData((d) => {
       if (term.closed) return
       term.log.push(d)
-      this.onData(termId, d)
+      this.onData(tabId, d)
+      this.watchers.get(tabId)?.forEach((fn) => fn())
     })
     p.onExit(({ exitCode }) => {
-      if (this.terms.get(termId) === term) this.terms.delete(termId)
-      if (!term.closed) this.onExit(termId, exitCode)
+      if (this.terms.get(tabId) === term) this.terms.delete(tabId)
+      if (!term.closed) this.onExit(tabId, exitCode)
+      this.watchers.get(tabId)?.forEach((fn) => fn())
     })
     return { ...term.info, buffer: '' }
   }
 
+  /** 화면에서 친 글자 (사람) */
   write(termId: string, data: string): void {
-    this.terms.get(termId)?.pty.write(data)
+    const t = this.terms.get(termId)
+    if (!t) return
+    this.human.set(termId, Date.now())
+    t.pty.write(data)
+  }
+
+  /** MCP가 보내는 글자 (사람이 친 시각을 바꾸지 않는다) */
+  writeAgent(termId: string, data: string): boolean {
+    const t = this.terms.get(termId)
+    if (!t) return false
+    t.pty.write(data)
+    return true
+  }
+
+  /** 사람이 마지막으로 친 뒤로 지난 ms (친 적이 없으면 Infinity) */
+  sinceHuman(termId: string): number {
+    const at = this.human.get(termId)
+    return at === undefined ? Infinity : Date.now() - at
+  }
+
+  /** 출력이 오거나 셸이 끝날 때마다 fn. 떼는 함수를 돌려준다 */
+  watch(termId: string, fn: () => void): () => void {
+    let set = this.watchers.get(termId)
+    if (!set) this.watchers.set(termId, (set = new Set()))
+    set.add(fn)
+    return () => {
+      set!.delete(fn)
+      if (set!.size === 0) this.watchers.delete(termId)
+    }
+  }
+
+  /** 지금까지 나온 글자 수 (OutputLog.total) */
+  total(termId: string): number {
+    return this.terms.get(termId)?.log.total ?? 0
+  }
+
+  /** since 뒤의 원문 */
+  rawSince(termId: string, since: number): string {
+    const log = this.terms.get(termId)?.log
+    if (!log) return ''
+    const start = log.total - log.text.length
+    return log.text.slice(Math.max(0, since - start))
   }
 
   resize(termId: string, cols: number, rows: number): void {

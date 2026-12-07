@@ -3,9 +3,9 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { effectiveKeymap, THEME_BG, toAccelerator, type Settings } from '@shared/keymap'
-import { IPC, serviceTermId, type AppInfo, type McpInfo, type Project, type ServiceDef, type TerminalShell, type WindowMode } from '@shared/types'
+import { IPC, serviceTermId, type AppInfo, type McpInfo, type McpLogEntry, type Project, type ServiceDef, type SshHostDef, type TerminalShell, type WindowMode } from '@shared/types'
 import { SettingsStore } from './settings'
-import { ProjectStore, sanitizeService } from './store'
+import { ProjectStore, sanitizeHost, sanitizeService } from './store'
 import { availableShells, PtyManager } from './pty'
 import { AppWindow, resolvedTheme } from './window'
 import { Updater } from './updater'
@@ -13,6 +13,8 @@ import { Notifier } from './notify'
 import { branchOf } from './git'
 import { ServiceManager } from './services'
 import { Bridge, type Query } from './bridge'
+import { agentRoutes } from './agent-tools'
+import { hostLine, listHosts, sshArgs, sshExecutable } from './ssh'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const isMac = process.platform === 'darwin'
@@ -41,6 +43,8 @@ let notifier: Notifier
 let services: ServiceManager
 let bridge: Bridge
 let tray: Tray | null = null
+/** MCP 쓰기 기록 (최근 200개, 메모리에만) */
+const mcpLog: McpLogEntry[] = []
 let activeHotkey: string | null = null
 
 const send = (channel: string, ...args: unknown[]): void => {
@@ -166,6 +170,29 @@ function findService(key: string | undefined, project: string | undefined): { de
   return hits[0]
 }
 
+const sshHostList = (): ReturnType<typeof listHosts> => listHosts(store.get().sshHosts, store.get().sshTags)
+
+/** 탭의 셸을 띄운다 (떠 있으면 그대로). SSH 탭은 시스템 ssh. 화면(ptyOpen)과 MCP(run_command)가 같이 쓴다 */
+function openTabPty(tabId: string, cols: number, rows: number): ReturnType<PtyManager['open']> {
+  const p = store.projectOfTab(tabId)
+  const tab = p?.tabs.find((t) => t.id === tabId)
+  if (!p || !tab) throw new Error('탭을 찾지 못했어요')
+  if (tab.kind === 'ssh') {
+    const host = sshHostList().find((h) => h.alias === tab.host)
+    if (!host) throw new Error(`SSH 호스트 ${tab.host}를 찾지 못했어요. ~/.ssh/config나 설정 SSH를 확인하세요`)
+    const exe = sshExecutable()
+    if (!exe) throw new Error('ssh를 찾지 못했어요. Windows는 설정 > 앱 > 선택적 기능에서 OpenSSH 클라이언트를 켜 주세요')
+    return ptys.openSsh(tabId, host.alias, exe, sshArgs(host), cols, rows)
+  }
+  return ptys.open(tabId, p.path, cols, rows, tab.shell ?? settingsStore.get().terminalShell)
+}
+
+function logMcp(entry: McpLogEntry): void {
+  mcpLog.push(entry)
+  if (mcpLog.length > 200) mcpLog.shift()
+  send(IPC.mcpLogged, entry)
+}
+
 const num = (v: string | undefined, fallback: number, max: number): number => {
   const n = Number(v)
   return Number.isInteger(n) && n > 0 ? Math.min(n, max) : fallback
@@ -189,16 +216,28 @@ const bridgeRoutes: Record<string, (q: Query) => unknown> = {
       .projects.filter((p) => !only || p.id === only.id)
       .flatMap((p) =>
         p.tabs
-          .filter((t) => t.kind === 'shell')
+          .filter((t) => t.kind === 'shell' || t.kind === 'ssh')
           .map((t) => {
             const info = ptys.info(t.id)
-            return { id: t.id, project: p.name, projectId: p.id, title: t.title ?? info?.shell ?? 'shell', shell: info?.shell ?? null, alive: !!info, cwd: p.path, active: p.activeTab === t.id && store.get().activeProject === p.id }
+            return {
+              id: t.id,
+              kind: t.kind,
+              project: p.name,
+              projectId: p.id,
+              title: t.title ?? (t.kind === 'ssh' ? `ssh ${t.host}` : (info?.shell ?? 'shell')),
+              shell: info?.shell ?? null,
+              ...(t.kind === 'ssh' ? { host: t.host, tag: store.get().sshTags[t.host ?? ''] ?? null } : { cwd: p.path }),
+              alive: !!info,
+              openedByMcp: t.by === 'mcp',
+              humanTypedSecondsAgo: Number.isFinite(ptys.sinceHuman(t.id)) ? Math.round(ptys.sinceHuman(t.id) / 1000) : null,
+              active: p.activeTab === t.id && store.get().activeProject === p.id,
+            }
           }),
       )
   },
   '/tab': (q) => {
     const p = q.id ? store.projectOfTab(q.id) : undefined
-    const tab = p?.tabs.find((t) => t.id === q.id && t.kind === 'shell')
+    const tab = p?.tabs.find((t) => t.id === q.id && (t.kind === 'shell' || t.kind === 'ssh'))
     if (!p || !tab) throw new Error(`셸 탭을 찾지 못했어요: ${q.id ?? ''}. list_tabs로 id를 확인하세요`)
     const r = ptys.read(tab.id, num(q.lines, 100, 2000), cursor(q.since))
     if (!r) return { tab: tab.id, project: p.name, alive: false, lines: [], note: '셸이 아직 떠 있지 않아요. 사용자가 그 탭을 열면 떠요' }
@@ -216,6 +255,7 @@ const bridgeRoutes: Record<string, (q: Query) => unknown> = {
         }),
       )
   },
+  '/ssh-hosts': () => sshHostList().map((h) => ({ alias: h.alias, source: h.source, tag: h.tag ?? null })),
   '/service-logs': (q) => {
     const { def, project } = findService(q.id, q.project)
     return { service: def.id, name: def.name, project: project.name, status: services.state(def.id).status, ...services.read(def.id, num(q.lines, 200, 5000), cursor(q.since), q.grep || undefined) }
@@ -273,12 +313,7 @@ function wireIpc(): void {
     send(IPC.settingsChanged, s)
   })
 
-  ipcMain.handle(IPC.ptyOpen, (_e, tabId: string, cols: number, rows: number) => {
-    const p = store.projectOfTab(tabId)
-    const tab = p?.tabs.find((t) => t.id === tabId)
-    if (!p || !tab) throw new Error('탭을 찾지 못했어요')
-    return ptys.open(tabId, p.path, cols, rows, tab.shell ?? settingsStore.get().terminalShell)
-  })
+  ipcMain.handle(IPC.ptyOpen, (_e, tabId: string, cols: number, rows: number) => openTabPty(tabId, cols, rows))
   ipcMain.on(IPC.ptyWrite, (_e, tabId: string, data: string) => ptys.write(tabId, data))
   ipcMain.on(IPC.ptyResize, (_e, tabId: string, cols: number, rows: number) => ptys.resize(tabId, cols, rows))
   ipcMain.handle(IPC.shells, () => availableShells())
@@ -347,6 +382,16 @@ function wireIpc(): void {
   ipcMain.handle(IPC.serviceClearAlert, (_e, id: string) => services.clearAlert(id))
   ipcMain.handle(IPC.servicesOpen, (_e, projectId: string) => store.openServicesTab(projectId))
   ipcMain.handle(IPC.mcpInfo, () => mcpInfo())
+  ipcMain.handle(IPC.mcpLog, () => mcpLog)
+  ipcMain.handle(IPC.sshHosts, () => sshHostList().map((h) => ({ ...h, line: hostLine(h) })))
+  ipcMain.handle(IPC.sshOpen, (_e, projectId: string, alias: string) => store.addSshTab(projectId, alias)?.id ?? null)
+  ipcMain.handle(IPC.sshSaveHost, (_e, raw: unknown, previousAlias?: string) => {
+    const def = sanitizeHost(raw)
+    if (!def) throw new Error('별칭(글자·숫자·._@-)과 호스트 주소가 필요해요')
+    store.saveSshHost(def, previousAlias)
+  })
+  ipcMain.handle(IPC.sshRemoveHost, (_e, alias: string) => store.removeSshHost(alias))
+  ipcMain.handle(IPC.sshSetTag, (_e, alias: string, tag: string) => store.setSshTag(alias, tag))
   ipcMain.handle(IPC.openExternal, (_e, url: string) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
   })
@@ -376,7 +421,20 @@ function bootstrap(): void {
       notifier.show(`svc:${id}`, p ? `${title} · ${p.name}` : title, body, () => navigateToService(id))
     },
   )
-  bridge = new Bridge(join(app.getPath('userData'), 'bridge.json'), bridgeRoutes)
+  bridge = new Bridge(
+    join(app.getPath('userData'), 'bridge.json'),
+    bridgeRoutes,
+    agentRoutes({
+      store,
+      ptys,
+      services,
+      settings: () => settingsStore.get(),
+      ensurePty: (tabId) => void openTabPty(tabId, 120, 30),
+      findProject,
+      findService,
+      log: logMcp,
+    }),
+  )
   void bridge.start()
 
   wireIpc()

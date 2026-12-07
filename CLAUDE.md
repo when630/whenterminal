@@ -3,7 +3,7 @@
 개인용 상주 터미널 데스크톱 앱. 전역 키로 내려오는 키보드 중심 터미널에 프로젝트별 셸 탭·서비스 탭(늘 켜 두는 프로세스)·SSH 탭을 두고, MCP 서버로 외부 에이전트가 터미널을 읽고 쓰게 한다. 앱 안에 AI는 없다. 기획: `docs/기획서_v1.0.md`.
 
 - 2026-12-07에 저장소를 비우고 다시 시작했다. 이전 앱(Claude 에이전트 앱, 기능은 whenchat으로 옮겨 감)의 코드는 main의 커밋 `5d48a33`(v0.59.1, 릴리즈·태그는 지움)에 있다. 가져올 파일 목록은 기획서 8장. 꺼낼 때는 `git show 5d48a33:<경로>`
-- 지금 단계: M2(서비스·MCP 읽기) 끝. M1은 창(드롭다운·일반)·전역 키·트레이·프로젝트·셸 탭·찾기·설정·FOG 테마·자동 업데이트. 다음은 M3(SSH·MCP 쓰기·분할). 화면 시안: https://claude.ai/artifact/SjXXwYsn1mpsQyV5w9isME. 버전은 0.1.0부터
+- 지금 단계: M3(SSH·MCP 쓰기·분할) 끝. M1 창·셸 탭·설정, M2 서비스·MCP 읽기. 다음은 M4(셸 통합 OSC 133·강조색·덱 플러그인·e2e). 화면 시안: https://claude.ai/artifact/SjXXwYsn1mpsQyV5w9isME. 버전은 0.1.0부터
 
 ## 명령
 
@@ -23,13 +23,16 @@
 - `src/main/store.ts` — `userData/terminal.json`: 프로젝트·탭 구성만 (셸 출력은 저장하지 않음). Home 프로젝트(`HOME_PROJECT_ID`)는 지울 수 없다
 - `src/main/pty.ts` — 탭 하나 = node-pty 셸 하나(tabId). 셸 찾기(`availableShells`), 끝 20만 자 출력(`output.ts` `OutputLog`: 렌더러를 새로 고치면 다시 그림, MCP `read_tab`은 지금까지 나온 글자 수 `cursor`로 새로 나온 것만). Windows는 `killTree`(`taskkill /T /F`)로 끝낸다
 - `src/main/services.ts` — 서비스(늘 켜 두는 프로세스, 정의는 프로젝트의 `services`, 앱 데이터에만). **pty가 아니라 파이프로 띄운다**: ConPTY는 화면 크기가 바뀔 때마다 보이는 화면을 다시 보내 로그에 같은 줄이 쌓였다(MCP 로그가 실제와 달라짐). 색은 `FORCE_COLOR=1`, 버퍼링은 `PYTHONUNBUFFERED=1`, 입력은 stdin, 화면 xterm은 `convertEol`. Windows `cmd /d /s /c "…"`, 그 밖은 `$SHELL -l -c`(묶음째 끝내려고 detached). 포트가 열리면 RUNNING, on-crash면 1·5·15초로 세 번 다시 띄우고 CRASHED(60초 잘 돌면 횟수 0), 오류 패턴(대소문자 무시)에 처음 걸리면 alert + 알림. 화면 출력은 셸과 같은 `pty:data` 길에 id `svc:서비스 ID`(`serviceTermId`)로
-- `src/main/bridge.ts` — MCP 서버가 앱에 묻는 로컬 통로. 127.0.0.1 빈 포트, 포트·토큰은 `userData/bridge.json`(앱을 켤 때마다 새 토큰). 토큰·Host(127.0.0.1:포트)·Origin 없음을 확인한다. 길(`/projects` `/tabs` `/tab` `/services` `/service-logs`)은 `index.ts`의 `bridgeRoutes`
-- `src/mcp/server.ts` — stdio MCP 서버(`@modelcontextprotocol/server` 2.4, whendesk와 같은 꼴). 읽기 도구 5개(list_projects·list_tabs·read_tab·list_services·service_logs). 앱 실행 파일을 `ELECTRON_RUN_AS_NODE=1`로 띄워 `out/mcp/server.cjs`(패키징하면 `app.asar.unpacked`)를 돌리고, 데이터 폴더는 `WHENTERMINAL_DATA_DIR`. 등록 명령은 설정 MCP 화면(`mcpInfo`)
+- `src/main/bridge.ts` — MCP 서버가 앱에 묻는 로컬 통로. 127.0.0.1 빈 포트, 포트·토큰은 `userData/bridge.json`(앱을 켤 때마다 새 토큰). 토큰·Host(127.0.0.1:포트)·Origin 없음을 확인한다. 읽기는 GET(`index.ts`의 `bridgeRoutes`), 쓰기는 POST JSON(`agent-tools.ts`). 클라이언트 이름은 `X-WT-Client`
+- `src/mcp/server.ts` — stdio MCP 서버(`@modelcontextprotocol/server` 2.4, whendesk와 같은 꼴). 읽기 6개(list_projects·list_tabs·read_tab·list_services·service_logs·list_ssh_hosts) + 쓰기 6개(run_command·send_keys·open_tab·start/stop/restart_service). 앱 실행 파일을 `ELECTRON_RUN_AS_NODE=1`로 띄워 `out/mcp/server.cjs`(패키징하면 `app.asar.unpacked`)를 돌리고, 데이터 폴더는 `WHENTERMINAL_DATA_DIR`. 등록 명령은 설정 MCP 화면(`mcpInfo`)
+- `src/main/agent-tools.ts` — MCP 쓰기 도구와 안전장치: 설정 `mcpWrite`가 꺼져 있으면 모두 거절(기본 꺼짐), SSH 탭은 `mcpSshWrite`를 따로, 사람이 5초 안에 친 탭(`PtyManager.sinceHuman`, 화면 입력은 `write`·MCP는 `writeAgent`)에는 넣지 않고 같은 프로젝트의 MCP 탭(`TabDef.by: 'mcp'`, 보고 있는 탭은 안 바꿈)에서 돌린다. `run_command`의 끝남은 셸 통합 없이 출력 0.8초 잠잠 + 마지막 줄 프롬프트(`@shared/text` `PROMPT_END`, 렌더러 명령 끝남과 같은 규칙)라 종료 코드는 null. 한 일은 MCP 기록(메모리 200개, `mcpLogged` 이벤트 → 아래 줄 안내·설정 MCP 화면)
+- `src/main/ssh.ts` — SSH 탭: 시스템 OpenSSH를 pty로(`PtyManager.openSsh`). 호스트는 `~/.ssh/config`의 Host 별칭(와일드카드·Include 제외, 별칭으로 ssh)과 앱에서 더한 것(`AppState.sshHosts`, 인자로 바꿔 띄움). 표시(PROD·STAGING)는 `sshTags`, 비밀번호는 저장하지 않는다. MCP에는 별칭·표시만
 - `src/main/settings.ts` — `userData/settings.json`. `version: 1`이 없으면 이전 에이전트 앱 설정으로 보고 셸·로그인 실행·작업 표시줄만 옮긴다
 - `src/main/updater.ts` — GitHub 릴리즈 자동 업데이트(Windows 설치판은 받아서 설치, 나머지는 릴리즈 페이지 안내). `allowPrerelease = true`라 사전 릴리즈를 내면 바로 업데이트로 잡힌다. 이전 앱의 릴리즈·태그(v0.1.0~v0.59.1)는 2026-12-07에 모두 지웠다
 - `src/renderer/src/terminals.ts` — 탭마다 xterm 화면 하나(탭을 옮겨도 다시 붙임), 명령 끝남 감지(셸 통합 없이 Enter → 0.8초 잠잠 + 프롬프트), 링크(Ctrl+클릭), 복사·붙여넣기, 앱 키는 셸로 보내지 않음. 떠 있는 창(`role="dialog"`)이 열려 있으면 터미널이 포커스를 가져가지 않는다
 - `src/renderer/src/App.tsx` — 앱 키 처리(캡처 단계, `actionFor`)·배치·팔레트 항목. 두 번 눌러야 하는 동작은 `confirmTwice`(3초)
 - `src/renderer/src/ServicesPane.tsx` — 프로젝트의 서비스 탭(프로젝트마다 하나, `TabDef.kind: 'services'`): 위 목록(포커스가 있으면 J/K·S 켜기/끄기·R·E·A·Enter 로그로) + 아래 고른 서비스 로그. 더하기·고치기는 `ServiceForm.tsx`. 상태 표시 규칙은 `services-ui.ts` 한 곳
+- 분할(App `split`): 탭 둘을 나란히, 최대 둘. 활성 칸 = 프로젝트의 지금 탭, 옆 칸 = `split.other`. 옆 칸을 누르거나 고르면(`selectTab`) 두 칸을 맞바꾼다. 맞바꾸는 동안 잠깐 옆 칸 = 지금 탭이 되므로, 분할은 옆 칸의 탭이 프로젝트에서 사라졌을 때만 푼다. 끝난 셸·SSH는 다시 붙일 때 저절로 띄우지 않는다(`attach`, 사람이 Enter·Restart)
 - 스타일: `styles/tokens.css`(FOG 토큰) · `base.css` · `app.css`(배치·부품). `.app`·`.settings` 그리드는 `grid-template-columns: minmax(0, 1fr)`: 빼면 긴 명령·경로의 글자 폭만큼 칸이 늘어 창 오른쪽이 잘린다
 - 실제 앱 확인: 숨은 데스크톱(메모리 `hidden-desktop-test`)에 `WT_USER_DATA`로 띄우고 CDP로 조작. MCP는 `electron.exe out/mcp/server.cjs`를 `ELECTRON_RUN_AS_NODE=1`·`WHENTERMINAL_DATA_DIR`로 띄워 stdio JSON-RPC로 확인
 

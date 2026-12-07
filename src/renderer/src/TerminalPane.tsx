@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Project, ShellOption, TabDef, TerminalShell } from '@shared/types'
 import { attach, clearFind, findIn, focusTab, onFindResults, restart, switchShell, type TabMeta } from './terminals'
-import { ChevronDown, ChevronUp, FolderIcon, SearchIcon, XIcon } from './icons'
+import { ChevronDown, ChevronUp, FolderIcon, GlobeIcon, SearchIcon, XIcon } from './icons'
+import { tagClass } from './ssh-ui'
 
 // 지금 탭의 터미널 칸: 머리(셸 고르기·폴더·찾기) + xterm 화면 + 셸이 끝났을 때의 안내
 
-export function TerminalPane({ project, tab, meta, focus, finding, onFindClose, onFindOpen }: {
+export function TerminalPane({ project, tab, meta, tag, focus, finding, onFindClose, onFindOpen }: {
   project: Project
+  /** SSH 호스트 표시 (PROD 등) */
+  tag?: string
   tab: TabDef
   meta: TabMeta | undefined
   /** 붙일 때 터미널에 포커스 */
@@ -25,6 +28,19 @@ export function TerminalPane({ project, tab, meta, focus, finding, onFindClose, 
 
   return (
     <main className="pane card">
+      {tab.kind === 'ssh' ? (
+        <div className={`pbar ssh-bar ${tag ? tagClass(tag) : ''}`}>
+          <GlobeIcon className="ico sm" />
+          <b>ssh {tab.host}</b>
+          <span>원격 셸이에요 · OpenSSH</span>
+          {tag && <span className={`st ${tagClass(tag)}`}>{tag}</span>}
+          <span className={`st ${meta?.exited !== undefined ? '' : meta?.info ? 'ok' : ''}`}>{meta?.exited !== undefined ? 'DISCONNECTED' : meta?.info ? 'CONNECTED' : 'CONNECTING'}</span>
+          <span className="sp" />
+          <button type="button" className="ibtn" title="찾기" aria-label="터미널에서 찾기" onClick={onFindOpen}>
+            <SearchIcon className="ico sm" />
+          </button>
+        </div>
+      ) : (
       <div className="pbar">
         <ShellPicker tab={tab} meta={meta} />
         <FolderIcon className="ico sm" />
@@ -36,11 +52,12 @@ export function TerminalPane({ project, tab, meta, focus, finding, onFindClose, 
           <SearchIcon className="ico sm" />
         </button>
       </div>
+      )}
       {finding && <FindBar tabId={tab.id} onClose={onFindClose} />}
       <div className="term-host" ref={hostRef} />
       {meta?.exited !== undefined && (
         <div className="term-exit" role="status">
-          <span>셸이 끝났어요 (코드 {meta.exited}). Enter를 누르면 다시 띄워요.</span>
+          <span>{tab.kind === 'ssh' ? `연결이 끊겼어요 (코드 ${meta.exited}). Enter를 누르면 다시 연결해요.` : `셸이 끝났어요 (코드 ${meta.exited}). Enter를 누르면 다시 띄워요.`}</span>
           <button type="button" className="btn sm primary" onClick={() => restart(tab.id)}>
             Restart
           </button>

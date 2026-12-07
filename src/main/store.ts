@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import { HOME_PROJECT_ID, type AppState, type Project, type ServiceDef, type TabDef, type TerminalShell } from '@shared/types'
+import { HOME_PROJECT_ID, type AppState, type Project, type ServiceDef, type SshHostDef, type TabDef, type TerminalShell } from '@shared/types'
 
 // userData/terminal.json: 프로젝트와 탭 구성. 셸 출력·상태는 저장하지 않는다 (다시 켜면 탭을 열 때 새 셸)
 
@@ -17,7 +17,23 @@ function sanitizeTab(raw: unknown): TabDef | null {
   const t = raw as Partial<TabDef> | null
   if (!t || typeof t.id !== 'string') return null
   if (t.kind === 'services') return { id: t.id, kind: 'services' }
-  return { id: t.id, kind: 'shell', ...(typeof t.title === 'string' && t.title ? { title: t.title } : {}), ...(typeof t.shell === 'string' ? { shell: t.shell as TerminalShell } : {}) }
+  const title = typeof t.title === 'string' && t.title ? { title: t.title } : {}
+  const by = t.by === 'mcp' ? { by: 'mcp' as const } : {}
+  if (t.kind === 'ssh') return typeof t.host === 'string' && t.host ? { id: t.id, kind: 'ssh', host: t.host, ...title, ...by } : null
+  return { id: t.id, kind: 'shell', ...title, ...(typeof t.shell === 'string' ? { shell: t.shell as TerminalShell } : {}), ...by }
+}
+
+const ALIAS = /^[A-Za-z0-9._@-]+$/
+
+/** 앱에서 더한 SSH 호스트 하나. 별칭이 없거나 꼴이 틀리면 null */
+export function sanitizeHost(raw: unknown): SshHostDef | null {
+  const h = raw as Partial<SshHostDef> | null
+  if (!h || typeof h.alias !== 'string' || !ALIAS.test(h.alias.trim())) return null
+  const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+  const port = typeof h.port === 'number' && Number.isInteger(h.port) && h.port > 0 && h.port < 65536 ? h.port : undefined
+  const hostname = str(h.hostname)
+  if (!hostname) return null
+  return { alias: h.alias.trim(), hostname, ...(str(h.user) ? { user: str(h.user) } : {}), ...(port ? { port } : {}), ...(str(h.identityFile) ? { identityFile: str(h.identityFile) } : {}), ...(str(h.jump) ? { jump: str(h.jump) } : {}) }
 }
 
 /** 서비스 정의 하나를 고른다 (저장된 것·화면에서 온 것 모두). 이름·명령이 없으면 null */
@@ -81,7 +97,10 @@ export class ProjectStore {
       projects.unshift(home)
     }
     const active = projects.some((p) => p.id === raw.activeProject) ? raw.activeProject! : projects[0].id
-    this.state = { projects, activeProject: active }
+    const sshHosts = (Array.isArray(raw.sshHosts) ? raw.sshHosts : []).map(sanitizeHost).filter((h): h is SshHostDef => !!h)
+    const sshTags: Record<string, string> = {}
+    if (raw.sshTags && typeof raw.sshTags === 'object') for (const [k, v] of Object.entries(raw.sshTags)) if (typeof v === 'string' && v.trim()) sshTags[k] = v.trim().toUpperCase().slice(0, 12)
+    this.state = { projects, activeProject: active, sshHosts, sshTags }
   }
 
   get(): AppState {
@@ -115,7 +134,7 @@ export class ProjectStore {
       return found
     }
     const p: Project = { id: newId(), name: basename(path) || path, path, tabs: [], services: [] }
-    this.commit({ projects: [...this.state.projects, p], activeProject: p.id })
+    this.commit({ ...this.state, projects: [...this.state.projects, p], activeProject: p.id })
     return p
   }
 
@@ -126,7 +145,7 @@ export class ProjectStore {
     const projects = this.state.projects.filter((x) => x.id !== id)
     const at = this.state.projects.indexOf(p)
     const active = this.state.activeProject === id ? projects[Math.min(at, projects.length - 1)].id : this.state.activeProject
-    this.commit({ projects, activeProject: active })
+    this.commit({ ...this.state, projects, activeProject: active })
     return p.tabs.map((t) => t.id)
   }
 
@@ -149,14 +168,41 @@ export class ProjectStore {
     if (this.project(id) && this.state.activeProject !== id) this.commit({ ...this.state, activeProject: id })
   }
 
-  addTab(projectId: string, shell?: TerminalShell): TabDef | null {
+  /** 셸 탭을 더한다. select=false면 지금 보고 있는 탭·프로젝트를 바꾸지 않는다 (MCP가 연 탭) */
+  addTab(projectId: string, shell?: TerminalShell, opts: { select?: boolean; by?: 'mcp' } = {}): TabDef | null {
+    return this.pushTab(projectId, { id: newId(), kind: 'shell', ...(shell ? { shell } : {}), ...(opts.by ? { by: opts.by } : {}) }, opts.select ?? true)
+  }
+
+  /** SSH 탭을 더한다 */
+  addSshTab(projectId: string, alias: string): TabDef | null {
+    return this.pushTab(projectId, { id: newId(), kind: 'ssh', host: alias }, true)
+  }
+
+  private pushTab(projectId: string, tab: TabDef, select: boolean): TabDef | null {
     if (!this.project(projectId)) return null
-    const tab: TabDef = { id: newId(), kind: 'shell', ...(shell ? { shell } : {}) }
     this.commit({
-      activeProject: projectId,
-      projects: this.state.projects.map((p) => (p.id === projectId ? { ...p, tabs: [...p.tabs, tab], activeTab: tab.id } : p)),
+      ...this.state,
+      activeProject: select ? projectId : this.state.activeProject,
+      projects: this.state.projects.map((p) => (p.id === projectId ? { ...p, tabs: [...p.tabs, tab], activeTab: select || !p.activeTab ? tab.id : p.activeTab } : p)),
     })
     return tab
+  }
+
+  saveSshHost(def: SshHostDef, previousAlias?: string): void {
+    const hosts = this.state.sshHosts.filter((h) => h.alias !== def.alias && h.alias !== previousAlias)
+    this.commit({ ...this.state, sshHosts: [...hosts, def].sort((a, b) => a.alias.localeCompare(b.alias)) })
+  }
+
+  removeSshHost(alias: string): void {
+    this.commit({ ...this.state, sshHosts: this.state.sshHosts.filter((h) => h.alias !== alias) })
+  }
+
+  setSshTag(alias: string, tag: string): void {
+    const sshTags = { ...this.state.sshTags }
+    const t = tag.trim().toUpperCase().slice(0, 12)
+    if (t) sshTags[alias] = t
+    else delete sshTags[alias]
+    this.commit({ ...this.state, sshTags })
   }
 
   closeTab(tabId: string): void {
@@ -172,14 +218,21 @@ export class ProjectStore {
     const p = this.projectOfTab(tabId)
     if (!p) return
     if (p.activeTab === tabId && this.state.activeProject === p.id) return
-    this.commit({ activeProject: p.id, projects: this.state.projects.map((x) => (x.id === p.id ? { ...x, activeTab: tabId } : x)) })
+    this.commit({ ...this.state, activeProject: p.id, projects: this.state.projects.map((x) => (x.id === p.id ? { ...x, activeTab: tabId } : x)) })
   }
 
   renameTab(tabId: string, title: string): void {
     const p = this.projectOfTab(tabId)
     if (!p) return
     const t = title.trim()
-    this.mapProject(p.id, (x) => ({ ...x, tabs: x.tabs.map((tab) => (tab.id === tabId ? { id: tab.id, kind: tab.kind, ...(tab.shell ? { shell: tab.shell } : {}), ...(t ? { title: t } : {}) } : tab)) }))
+    this.mapProject(p.id, (x) => ({
+      ...x,
+      tabs: x.tabs.map((tab) => {
+        if (tab.id !== tabId) return tab
+        const { title: _old, ...rest } = tab
+        return t ? { ...rest, title: t } : rest
+      }),
+    }))
   }
 
   /** 탭 순서: 같은 프로젝트 안에서 beforeId 앞으로 (null이면 맨 뒤) */
@@ -203,7 +256,7 @@ export class ProjectStore {
       return found.id
     }
     const tab: TabDef = { id: newId(), kind: 'services' }
-    this.commit({ activeProject: projectId, projects: this.state.projects.map((x) => (x.id === projectId ? { ...x, tabs: [...x.tabs, tab], activeTab: tab.id } : x)) })
+    this.commit({ ...this.state, activeProject: projectId, projects: this.state.projects.map((x) => (x.id === projectId ? { ...x, tabs: [...x.tabs, tab], activeTab: tab.id } : x)) })
     return tab.id
   }
 

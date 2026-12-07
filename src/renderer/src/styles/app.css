@@ -431,7 +431,6 @@
   background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-pop);
-  animation: drop-in var(--t-med) var(--ease-out);
 }
 .find input {
   width: 220px;
@@ -478,7 +477,6 @@
   color: var(--text2);
   overflow: hidden;
   text-overflow: ellipsis;
-  animation: fade-in var(--t-med) var(--ease-soft);
 }
 .flash.bad {
   color: var(--danger);
@@ -587,7 +585,6 @@
   inset: 0;
   z-index: 20;
   background: var(--scrim);
-  animation: fade-in var(--t-fast) var(--ease-soft);
 }
 .pop {
   position: absolute;
@@ -604,7 +601,6 @@
   border-radius: var(--r-pop);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
-  animation: pop-in var(--t-med) var(--ease-out);
 }
 .pop .list {
   padding: 6px;
@@ -653,7 +649,6 @@
   border: 1px solid var(--line);
   border-radius: var(--r-card);
   box-shadow: var(--shadow-pop);
-  animation: drop-in var(--t-med) var(--ease-out);
 }
 .menu .row {
   min-height: 34px;
@@ -680,7 +675,6 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--ph-h) minmax(0, 1fr);
   background: var(--bg);
-  animation: fade-in var(--t-fast) var(--ease-soft);
 }
 .settings .main {
   overflow-y: auto;
@@ -812,23 +806,6 @@
   font-size: 12px;
 }
 
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes drop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-}
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: translateX(-50%) translateY(-6px) scale(0.99);
-  }
-}
 
 /* ── 서비스 탭: 위 목록 + 아래 로그 ── */
 .dot.warn {

@@ -22,7 +22,8 @@ export function chipClass(s: ServiceState | undefined): string {
 export function dotClass(s: ServiceState | undefined): string {
   if (!s || s.status === 'stopped') return 'off'
   const c = chipClass(s)
-  return c || 'warn'
+  // 뜨는 중·다시 띄우는 중은 맥동
+  return c && c !== 'warn' ? c : 'warn busy'
 }
 
 /** 여러 서비스를 한 점으로: 하나라도 사람이 봐야 하면 빨강, 다 꺼져 있으면 빈 점 */

@@ -466,7 +466,7 @@ export function attach(tabId: string, host: HTMLElement, focus: boolean): () => 
 }
 
 /** 팔레트·설정 같은 떠 있는 창이 열려 있으면 터미널이 포커스를 가져가지 않는다 (늦게 온 포커스 요청이 칸을 빼앗지 않게) */
-const overlayOpen = (): boolean => !!document.querySelector('[role="dialog"]')
+const overlayOpen = (): boolean => !!document.querySelector('[role="dialog"]:not(.leaving)')
 
 export function focusTab(tabId: string): void {
   if (overlayOpen()) return

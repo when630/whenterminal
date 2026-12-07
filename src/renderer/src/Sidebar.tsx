@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { useFlip, useGlide } from './motion'
 import { HOME_PROJECT_ID, type AppState, type ServiceState } from '@shared/types'
 import type { TabMeta } from './terminals'
 import { TabIcon, tabTitle } from './Header'
@@ -20,10 +21,15 @@ export function Sidebar({ state, metas, services, armedRemove, onSelectProject, 
   onSettings: () => void
 }): React.JSX.Element {
   const [drag, setDrag] = useState<string | null>(null)
+  // 고른 프로젝트 표시는 미끄러지고, 프로젝트·탭 줄이 생기거나 옮겨지면 자리를 옮겨 간다
+  const listRef = useRef<HTMLElement>(null)
+  const active = state.projects.find((p) => p.id === state.activeProject)
+  useGlide(listRef, state.activeProject, '.row.on')
+  useFlip(listRef, [...state.projects.map((p) => p.id), '|', ...(active?.tabs.map((t) => t.id) ?? [])].join(','))
   const [over, setOver] = useState<string | null>(null)
 
   return (
-    <aside className="side" aria-label="프로젝트">
+    <aside className="side" ref={listRef} aria-label="프로젝트">
       <div className="ghead">Projects</div>
       {state.projects.map((p) => {
         const on = p.id === state.activeProject
@@ -33,6 +39,7 @@ export function Sidebar({ state, metas, services, armedRemove, onSelectProject, 
         return (
           <div key={p.id}>
             <button
+              data-flip={`p:${p.id}`}
               type="button"
               className={`row ${on ? 'on' : ''} ${over === p.id && drag !== p.id ? 'drop-before' : ''}`}
               title={p.path}
@@ -79,7 +86,7 @@ export function Sidebar({ state, metas, services, armedRemove, onSelectProject, 
             </button>
             {on &&
               p.tabs.map((t) => (
-                <button key={t.id} type="button" className="row sub" onClick={() => onSelectTab(t.id)} aria-current={t.id === p.activeTab}>
+                <button key={t.id} data-flip={`t:${t.id}`} type="button" className="row sub" onClick={() => onSelectTab(t.id)} aria-current={t.id === p.activeTab}>
                   <TabIcon tab={t} />
                   <span className="name" style={{ color: t.id === p.activeTab ? 'var(--text)' : undefined }}>
                     {tabTitle(t, metas[t.id])}

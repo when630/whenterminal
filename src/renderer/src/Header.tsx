@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { useFlip, useGlide } from './motion'
 import type { BranchInfo, Project, ServiceState, TabDef, WindowMode } from '@shared/types'
 import type { TabMeta } from './terminals'
 import { worstDot } from './services-ui'
@@ -46,6 +47,10 @@ export function Header({ mode, mac, project, metas, services, tags, split, onTog
   onHide: () => void
 }): React.JSX.Element {
   const [drag, setDrag] = useState<string | null>(null)
+  // 고른 탭 표시는 미끄러지고(글라이드), 탭이 생기거나 순서가 바뀌면 자리를 옮겨 간다(FLIP). 프로젝트를 옮기면 그 자리에서 새로
+  const navRef = useRef<HTMLElement>(null)
+  useGlide(navRef, project.activeTab, '.tab.on', { group: project.id })
+  useFlip(navRef, project.tabs.map((t) => t.id).join(','), project.id)
   const [over, setOver] = useState<string | null>(null)
   const dropdown = mode === 'dropdown'
 
@@ -62,13 +67,14 @@ export function Header({ mode, mac, project, metas, services, tags, split, onTog
           <BrandMark />
         </div>
       )}
-      <nav className="tabs" aria-label={`${project.name} 탭`} onDragLeave={() => setOver(null)}>
+      <nav className="tabs" ref={navRef} aria-label={`${project.name} 탭`} onDragLeave={() => setOver(null)}>
         {project.tabs.map((tab) => {
           const meta = metas[tab.id]
           const on = tab.id === project.activeTab
           return (
             <div
               key={tab.id}
+              data-flip={tab.id}
               role="tab"
               aria-selected={on}
               tabIndex={-1}

@@ -101,6 +101,11 @@
   --ease-io: cubic-bezier(0.65, 0, 0.35, 1);
   --t-fast: 120ms;
   --t-med: 200ms;
+  /* 길이 (motion.ts DUR과 같은 값): 같은 자리 엇갈림·덮개 / 사라짐 / 나타남·펼침 / 자리·크기 바뀜 */
+  --t-fade: 200ms;
+  --t-out: 160ms;
+  --t-in: 240ms;
+  --t-move: 260ms;
 
   /* 크기 (whencode 밀도 Default) */
   --ph-h: 44px;

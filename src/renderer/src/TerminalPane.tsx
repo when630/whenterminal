@@ -3,6 +3,7 @@ import type { Project, ShellOption, TabDef, TerminalShell } from '@shared/types'
 import { attach, clearFind, findIn, focusTab, onFindResults, restart, switchShell, type TabMeta } from './terminals'
 import { ChevronDown, ChevronUp, FolderIcon, GlobeIcon, SearchIcon, XIcon } from './icons'
 import { tagClass } from './ssh-ui'
+import { useGlide, usePresence } from './motion'
 
 // 지금 탭의 터미널 칸: 머리(셸 고르기·폴더·찾기) + xterm 화면 + 셸이 끝났을 때의 안내
 
@@ -19,6 +20,8 @@ export function TerminalPane({ project, tab, meta, tag, focus, finding, onFindCl
   onFindClose: () => void
 }): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null)
+  // 찾기 줄은 닫을 때 짧게 사라진다
+  const find = usePresence(finding ? tab.id : null)
 
   useEffect(() => {
     if (!hostRef.current) return
@@ -53,7 +56,7 @@ export function TerminalPane({ project, tab, meta, tag, focus, finding, onFindCl
         </button>
       </div>
       )}
-      {finding && <FindBar tabId={tab.id} onClose={onFindClose} />}
+      {find.item && <FindBar key={find.gen} tabId={find.item} leaving={find.leaving} onClose={onFindClose} />}
       <div className="term-host" ref={hostRef} />
       {meta?.exited !== undefined && (
         <div className="term-exit" role="status">
@@ -76,6 +79,11 @@ function ShellPicker({ tab, meta }: { tab: TabDef; meta: TabMeta | undefined }):
   const [list, setList] = useState<ShellOption[] | null>(null)
   const [index, setIndex] = useState(0)
   const boxRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  useGlide(menuRef, index, '.row.hi')
+  useEffect(() => {
+    if (open) menuRef.current?.focus()
+  }, [open])
   const current = meta?.info?.kind
 
   useEffect(() => {
@@ -118,7 +126,7 @@ function ShellPicker({ tab, meta }: { tab: TabDef; meta: TabMeta | undefined }):
         <ChevronDown className="ico sm" />
       </button>
       {open && (
-        <div className="menu" style={{ top: 32, left: 0 }} role="listbox" aria-label="셸 고르기" tabIndex={-1} data-keys-own="true" onKeyDown={onKey} ref={(el) => el?.focus()}>
+        <div className="menu" style={{ top: 32, left: 0 }} role="listbox" aria-label="셸 고르기" tabIndex={-1} data-keys-own="true" onKeyDown={onKey} ref={menuRef}>
           {!list && <div className="row">셸을 찾는 중…</div>}
           {list?.map((o, i) => {
             const on = o.id !== 'auto' && o.id === current
@@ -138,7 +146,7 @@ function ShellPicker({ tab, meta }: { tab: TabDef; meta: TabMeta | undefined }):
   )
 }
 
-export function FindBar({ tabId, onClose }: { tabId: string; onClose: () => void }): React.JSX.Element {
+export function FindBar({ tabId, onClose, leaving = false }: { tabId: string; onClose: () => void; leaving?: boolean }): React.JSX.Element {
   const [q, setQ] = useState('')
   const [result, setResult] = useState<{ index: number; count: number } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -162,7 +170,7 @@ export function FindBar({ tabId, onClose }: { tabId: string; onClose: () => void
   }
 
   return (
-    <div className="find" role="search" data-keys-own="true">
+    <div className={`find ${leaving ? 'leaving' : ''}`} role="search" data-keys-own="true">
       <SearchIcon className="ico sm" />
       <input
         ref={inputRef}

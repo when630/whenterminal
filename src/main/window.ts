@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme, screen, shell, type Rectangle } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, screen, shell, type IpcMainEvent, type Rectangle } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { THEME_BG, type Settings } from '@shared/keymap'
@@ -160,6 +160,7 @@ export class AppWindow {
       win.setWindowButtonVisibility(!dropdown)
       win.setVisibleOnAllWorkspaces(dropdown, { visibleOnFullScreen: dropdown })
     }
+    win.setOpacity(1)
     if (dropdown) win.setBounds(this.dropdownBounds())
     else if (this.normalBounds) win.setBounds(this.normalBounds)
     else {
@@ -193,15 +194,48 @@ export class AppWindow {
     if (this.mode === 'dropdown' && this.win) this.win.setBounds(this.dropdownBounds())
   }
 
+  /** 드롭다운이 사라지는 움직임 중 (끝나면 정말 숨긴다) */
+  private leaving = false
+
+  /** 렌더러의 답을 기다린다. 안 오면(그림이 멈춘 창 등) ms 뒤에 그냥 간다 */
+  private waitFor(channel: string, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = (): void => {
+        clearTimeout(t)
+        ipcMain.removeListener(channel, handler)
+        resolve()
+      }
+      const handler = (e: IpcMainEvent): void => {
+        if (e.sender === this.win?.webContents) done()
+      }
+      const t = setTimeout(done, ms)
+      ipcMain.on(channel, handler)
+    })
+  }
+
+  /**
+   * 보이기. 드롭다운은 whencommand처럼 창을 투명하게 띄운 뒤 렌더러가 첫 장면(위에서 내려오는 시작)을 그리면 보이게 해,
+   * 움직임이 처음부터 보이고 빈 바탕이 번쩍이지 않게 한다. 사라지는 중에 부르면 그 자리에서 다시 내려온다
+   */
   show(): void {
     const win = this.win
     if (!win) return
     if (isMac) app.show()
     if (win.isMinimized()) win.restore()
+    const dropdown = this.mode === 'dropdown'
+    const fresh = dropdown && !win.isVisible()
+    this.leaving = false
     // 드롭다운은 열 때마다 커서가 있는 화면으로
-    if (this.mode === 'dropdown') win.setBounds(this.dropdownBounds())
+    if (dropdown && fresh) win.setBounds(this.dropdownBounds())
+    if (fresh) win.setOpacity(0)
     win.show()
     win.focus()
+    if (!dropdown) return
+    win.webContents.send(IPC.windowEnter)
+    if (fresh)
+      void this.waitFor(IPC.windowPainted, 150).then(() => {
+        if (!this.win?.isDestroyed()) this.win?.setOpacity(1)
+      })
   }
 
   /**
@@ -211,6 +245,24 @@ export class AppWindow {
    * macOS는 앱을 숨겨 앞에 쓰던 앱으로 돌아간다
    */
   hide(): void {
+    const win = this.win
+    if (!win) return
+    // 드롭다운: 렌더러가 짧게 올라가며 사라진 뒤에 숨긴다 (안전하게 400ms까지만 기다린다)
+    if (this.mode === 'dropdown' && win.isVisible() && !win.isMinimized() && !this.quitting) {
+      if (this.leaving) return
+      this.leaving = true
+      win.webContents.send(IPC.windowLeave)
+      void this.waitFor(IPC.windowLeft, 400).then(() => {
+        if (!this.leaving) return
+        this.leaving = false
+        this.hideNow()
+      })
+      return
+    }
+    this.hideNow()
+  }
+
+  private hideNow(): void {
     const win = this.win
     if (!win) return
     if (isMac) {
@@ -228,6 +280,8 @@ export class AppWindow {
   }
 
   toggle(): void {
+    // 사라지는 중에 다시 누르면 그 자리에서 다시 내려온다
+    if (this.leaving) return this.show()
     if (this.win?.isVisible() && this.win.isFocused() && !this.win.isMinimized()) this.hide()
     else this.show()
   }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { serviceTermId, type Project, type ServiceDef, type ServiceState } from '@shared/types'
 import { attach, focusTab } from './terminals'
+import { useFlip, useGlide, usePresence } from './motion'
 import { FindBar } from './TerminalPane'
 import { ServiceForm } from './ServiceForm'
 import { chipClass, dotClass, STATUS_LABEL, uptime } from './services-ui'
@@ -45,6 +46,10 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
   const now = useNow(30_000)
   const svc = project.services.find((s) => s.id === picked) ?? project.services[0]
   const st = svc ? states[svc.id] : undefined
+  // 고른 서비스 표시는 미끄러지고, 서비스가 생기거나 지워지면 줄이 자리를 옮겨 간다
+  useGlide(listRef, svc?.id, '.svc-row.on', { group: project.id })
+  useFlip(listRef, project.services.map((x) => x.id).join(','), project.id)
+  const find = usePresence(finding && svc ? serviceTermId(svc.id) : null)
 
   useEffect(() => {
     if (adding) setEditing('new')
@@ -60,7 +65,7 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
   // 탭을 열면 목록에 포커스 (한 글자 키를 바로 받게)
   useEffect(() => {
     requestAnimationFrame(() => {
-      if (!document.querySelector('[role="dialog"]')) listRef.current?.focus()
+      if (!document.querySelector('[role="dialog"]:not(.leaving)')) listRef.current?.focus()
     })
   }, [project.id])
 
@@ -132,7 +137,7 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
               const on = s.id === svc?.id
               const status = state?.status ?? 'stopped'
               return (
-                <div key={s.id} role="option" aria-selected={on} className={`row svc-row ${on ? 'on' : ''} ${state?.status === 'crashed' || state?.alert ? 'bad' : ''}`} onClick={() => setPicked(s.id)} onDoubleClick={() => setEditing(s)}>
+                <div key={s.id} data-flip={s.id} role="option" aria-selected={on} className={`row svc-row ${on ? 'on' : ''} ${state?.status === 'crashed' || state?.alert ? 'bad' : ''}`} onClick={() => setPicked(s.id)} onDoubleClick={() => setEditing(s)}>
                   <span className={`dot ${dotClass(state)}`} />
                   <span className="svc-name">{s.name}</span>
                   <code className="svc-cmd">{s.cmd}</code>
@@ -187,7 +192,7 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
               <span>{svc.restart === 'on-crash' ? '세 번 다시 띄웠는데 모두 끝났어요. 로그를 확인하고 Start로 다시 켜세요.' : `코드 ${st.exitCode ?? '?'}로 끝났어요.`}</span>
             </div>
           )}
-          {finding && <FindBar tabId={serviceTermId(svc.id)} onClose={onFindClose} />}
+          {find.item && <FindBar key={find.gen} tabId={find.item} leaving={find.leaving} onClose={onFindClose} />}
           <ServiceLog key={svc.id} id={svc.id} />
         </section>
       )}

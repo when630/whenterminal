@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { SOFT, useGlide } from './motion'
 import { ACCENTS, ACTIONS, DEFAULT_KEYMAP, DROPDOWN_HEIGHT, DROPDOWN_WIDTH, effectiveKeymap, THEMES, type ActionId, type Settings } from '@shared/keymap'
 import type { AppInfo, McpInfo, McpLogEntry, ShellOption, SshHost, SshHostDef, UpdateState } from '@shared/types'
 import { eventToBinding, formatBinding, IS_MAC } from './keys'
@@ -23,8 +24,11 @@ function Switch({ on, label, onChange }: { on: boolean; label: string; onChange:
 }
 
 function Seg<T extends string>({ value, options, onChange }: { value: T; options: { id: T; label: string }[]; onChange: (v: T) => void }): React.JSX.Element {
+  // 고른 칸의 알약이 옆으로 미끄러진다 (whendesk 탭 알약과 같은 길이·곡선)
+  const ref = useRef<HTMLDivElement>(null)
+  useGlide(ref, value, 'button.on', { duration: 260, easing: SOFT })
   return (
-    <div className="seg" role="radiogroup">
+    <div className="seg" role="radiogroup" ref={ref}>
       {options.map((o) => (
         <button key={o.id} type="button" role="radio" aria-checked={o.id === value} className={o.id === value ? 'on' : ''} onClick={() => onChange(o.id)}>
           {o.label}
@@ -62,7 +66,7 @@ function Percent({ value, range, onChange }: { value: number; range: { min: numb
   )
 }
 
-export function SettingsScreen({ section: initial, settings, info, update, onClose }: { section?: string; settings: Settings; info: AppInfo | null; update: UpdateState | null; onClose: () => void }): React.JSX.Element {
+export function SettingsScreen({ section: initial, settings, info, update, onClose, leaving = false }: { section?: string; settings: Settings; info: AppInfo | null; update: UpdateState | null; onClose: () => void; leaving?: boolean }): React.JSX.Element {
   const [section, setSection] = useState<Section>(() => {
     if (SECTIONS.some((s) => s.id === initial)) return initial as Section
     try {
@@ -75,6 +79,8 @@ export function SettingsScreen({ section: initial, settings, info, update, onClo
   const [error, setError] = useState<string | null>(null)
   const [shells, setShells] = useState<ShellOption[] | null>(null)
   const [recording, setRecording] = useState<ActionId | null>(null)
+  const navRef = useRef<HTMLElement>(null)
+  useGlide(navRef, section, '.row.on')
 
   useEffect(() => void window.api.shells().then(setShells), [])
   useEffect(() => {
@@ -92,6 +98,7 @@ export function SettingsScreen({ section: initial, settings, info, update, onClo
 
   // Esc로 닫기, 키 기록
   useEffect(() => {
+    if (leaving) return
     const onKey = (e: KeyboardEvent): void => {
       if (recording) {
         e.preventDefault()
@@ -116,12 +123,12 @@ export function SettingsScreen({ section: initial, settings, info, update, onClo
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [recording, settings.keymap]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [recording, settings.keymap, leaving]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const keymap = effectiveKeymap(settings.keymap)
 
   return (
-    <div className="settings" role="dialog" aria-label="설정" data-keys-own="true">
+    <div className={`settings ${leaving ? 'leaving' : ''}`} role="dialog" aria-label="설정" data-keys-own="true">
       <header className="head" style={{ paddingLeft: IS_MAC ? 84 : 12 }}>
         <BrandMark />
         <b style={{ marginLeft: 4 }}>Settings</b>
@@ -131,7 +138,7 @@ export function SettingsScreen({ section: initial, settings, info, update, onClo
         </button>
       </header>
       <div className="body">
-        <nav className="side" aria-label="설정 묶음">
+        <nav className="side" ref={navRef} aria-label="설정 묶음">
           {SECTIONS.map((s) => (
             <button key={s.id} type="button" className={`row ${section === s.id ? 'on' : ''}`} onClick={() => setSection(s.id)}>
               <span className="name">{s.label}</span>
@@ -139,7 +146,7 @@ export function SettingsScreen({ section: initial, settings, info, update, onClo
           ))}
         </nav>
         <main className="pane card main">
-          <div className="inner">
+          <div className="inner" key={section}>
             {error && <div className="set-error">{error}</div>}
 
             {section === 'general' && (

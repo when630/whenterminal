@@ -129,11 +129,12 @@ export function App(): React.JSX.Element {
   // 드롭다운 창의 등장·퇴장 (메인 window.ts가 부른다): 위에서 내려오며 나타나고, 짧게 올라가며 사라진다
   useEffect(() => {
     const root = (): HTMLElement | null => document.querySelector('.app')
-    const offEnter = window.api.onWindowEnter(() => {
+    const offEnter = window.api.onWindowEnter(({ slide }) => {
       const el = root()
       if (el) {
         el.classList.remove('leaving-window', 'entering')
-        if (motionOn()) {
+        // 창이 화면 위에서 미끄러져 내려올 때는 안의 내용을 따로 움직이지 않는다
+        if (motionOn() && !slide) {
           void el.offsetWidth
           el.classList.add('entering')
           const end = (e: AnimationEvent): void => {

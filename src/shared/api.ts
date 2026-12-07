@@ -54,7 +54,7 @@ export interface Api {
   sshSetTag: (alias: string, tag: string) => Promise<void>
 
   onServiceState: (cb: (s: ServiceState) => void) => Off
-  onWindowEnter: (cb: () => void) => Off
+  onWindowEnter: (cb: (opts: { slide: boolean }) => void) => Off
   onWindowLeave: (cb: () => void) => Off
   windowPainted: () => void
   windowLeft: () => void

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, screen, shell, type IpcMainEvent, type Rectangle } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, screen, shell, systemPreferences, type IpcMainEvent, type Rectangle } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { THEME_BG, type Settings } from '@shared/keymap'
@@ -12,6 +12,12 @@ import { IPC, type WindowMode } from '@shared/types'
 const isMac = process.platform === 'darwin'
 /** 머리 높이 44px의 세로 가운데 (신호등 12px) */
 const LIGHTS = { x: 16, y: 16 }
+
+/** 드롭다운 미끄러짐: 내려올 때는 빠르게 출발해 부드럽게 서고(--ease-out과 비슷), 올라갈 때는 천천히 출발해 빨라진다(빠른 퇴장) */
+const SLIDE_IN_MS = 220
+const SLIDE_OUT_MS = 160
+const easeOut = (t: number): number => 1 - Math.pow(1 - t, 4)
+const easeIn = (t: number): number => t * t * t
 
 export function resolvedTheme(s: Settings): 'fog' | 'fog-dark' {
   if (s.theme === 'system') return nativeTheme.shouldUseDarkColors ? 'fog-dark' : 'fog'
@@ -160,6 +166,8 @@ export class AppWindow {
       win.setWindowButtonVisibility(!dropdown)
       win.setVisibleOnAllWorkspaces(dropdown, { visibleOnFullScreen: dropdown })
     }
+    this.stopSlide()
+    this.leaving = false
     win.setOpacity(1)
     if (dropdown) win.setBounds(this.dropdownBounds())
     else if (this.normalBounds) win.setBounds(this.normalBounds)
@@ -221,21 +229,85 @@ export class AppWindow {
     const win = this.win
     if (!win) return
     if (isMac) app.show()
-    if (win.isMinimized()) win.restore()
     const dropdown = this.mode === 'dropdown'
-    const fresh = dropdown && !win.isVisible()
+    // restore가 창을 보이게 만들 수 있으므로 숨어 있었는지는 그 전에 본다
+    const fresh = dropdown && (!win.isVisible() || win.isMinimized())
+    if (win.isMinimized()) win.restore()
     this.leaving = false
+    if (!dropdown) {
+      win.setOpacity(1)
+      win.show()
+      win.focus()
+      return
+    }
     // 드롭다운은 열 때마다 커서가 있는 화면으로
-    if (dropdown && fresh) win.setBounds(this.dropdownBounds())
+    const b = fresh ? this.dropdownBounds() : { ...this.dropdownBounds(), x: win.getBounds().x }
+    const slide = this.canSlide(b)
+    if (slide) {
+      // 화면 위쪽 바깥에서 미끄러져 내려온다. 사라지는 중이었으면 지금 자리에서 다시 내려온다
+      if (fresh) win.setBounds({ ...b, y: b.y - b.height })
+      win.setOpacity(1)
+      win.show()
+      win.focus()
+      win.webContents.send(IPC.windowEnter, { slide: true })
+      const go = (): void => this.slideTo(b.x, b.y, SLIDE_IN_MS, easeOut)
+      if (fresh) void this.waitFor(IPC.windowPainted, 120).then(() => this.mode === 'dropdown' && !this.leaving && go())
+      else go()
+      return
+    }
+    // 미끄러질 수 없으면(위에 다른 모니터·macOS·움직임 줄이기) 그 자리에서 나타난다 (렌더러 panel-in)
+    this.stopSlide()
+    if (fresh) win.setBounds(b)
     if (fresh) win.setOpacity(0)
     win.show()
     win.focus()
-    if (!dropdown) return
-    win.webContents.send(IPC.windowEnter)
+    win.webContents.send(IPC.windowEnter, { slide: false })
     if (fresh)
       void this.waitFor(IPC.windowPainted, 150).then(() => {
         if (!this.win?.isDestroyed()) this.win?.setOpacity(1)
       })
+  }
+
+  // ── 드롭다운 미끄러짐: 창 자리만 옮긴다 (화면 내용은 다시 그리지 않아 부드럽다) ──
+
+  private slideTimer: ReturnType<typeof setInterval> | null = null
+
+  /** 화면 위쪽 바깥에서 내려올 수 있는지: 바로 위에 다른 모니터가 있으면 창이 그 모니터에 비치므로 하지 않는다 */
+  private canSlide(b: Rectangle): boolean {
+    if (isMac) return false
+    try {
+      if (systemPreferences.getAnimationSettings().prefersReducedMotion) return false
+    } catch {
+      // 모르면 움직인다
+    }
+    const above = screen.getAllDisplays().some((d) => d.bounds.y + d.bounds.height <= b.y + 1 && d.bounds.y < b.y && d.bounds.x < b.x + b.width && d.bounds.x + d.bounds.width > b.x)
+    return !above
+  }
+
+  private stopSlide(): void {
+    if (this.slideTimer) clearInterval(this.slideTimer)
+    this.slideTimer = null
+  }
+
+  /** 지금 자리에서 toY까지 ms 동안 옮긴다 (진행 중이면 그 자리에서 이어 간다) */
+  private slideTo(x: number, toY: number, ms: number, ease: (t: number) => number, done?: () => void): void {
+    const win = this.win
+    if (!win) return
+    this.stopSlide()
+    const { y: fromY, width, height } = win.getBounds()
+    const start = Date.now()
+    const tick = (): void => {
+      if (!this.win || this.win.isDestroyed()) return this.stopSlide()
+      const t = Math.min(1, (Date.now() - start) / ms)
+      // setPosition은 쓰지 않는다: 이 창(최소 크기·드롭다운 속성)에서는 몇 번 옮기다 메인 프로세스째 멈췄다. 크기를 같이 주는 setBounds는 괜찮다
+      this.win.setBounds({ x, y: Math.round(fromY + (toY - fromY) * ease(t)), width, height })
+      if (t >= 1) {
+        this.stopSlide()
+        done?.()
+      }
+    }
+    this.slideTimer = setInterval(tick, 1000 / 120)
+    tick()
   }
 
   /**
@@ -247,10 +319,19 @@ export class AppWindow {
   hide(): void {
     const win = this.win
     if (!win) return
-    // 드롭다운: 렌더러가 짧게 올라가며 사라진 뒤에 숨긴다 (안전하게 400ms까지만 기다린다)
+    // 드롭다운: 화면 위로 빨려 올라간 뒤 숨긴다. 미끄러질 수 없으면 렌더러가 짧게 사라진 뒤에 (안전하게 400ms까지만 기다린다)
     if (this.mode === 'dropdown' && win.isVisible() && !win.isMinimized() && !this.quitting) {
       if (this.leaving) return
       this.leaving = true
+      const b = win.getBounds()
+      if (this.canSlide(b)) {
+        this.slideTo(b.x, this.dropdownBounds().y - b.height, SLIDE_OUT_MS, easeIn, () => {
+          if (!this.leaving) return
+          this.leaving = false
+          this.hideNow()
+        })
+        return
+      }
       win.webContents.send(IPC.windowLeave)
       void this.waitFor(IPC.windowLeft, 400).then(() => {
         if (!this.leaving) return
@@ -265,12 +346,16 @@ export class AppWindow {
   private hideNow(): void {
     const win = this.win
     if (!win) return
+    this.stopSlide()
     if (isMac) {
       win.hide()
       app.hide()
       return
     }
     if (this.skipTaskbar() && !win.isMinimized()) {
+      // 최소화하면 Windows가 창을 작업 표시줄 쪽(아래)으로 날려 보내는 애니메이션을 그린다. 투명하게 해 두면 보이지 않는다
+      // (다시 열 때 restore 애니메이션도 투명한 채로 지나가고, show가 불투명으로 돌린다)
+      win.setOpacity(0)
       win.minimize()
       win.hide()
       return

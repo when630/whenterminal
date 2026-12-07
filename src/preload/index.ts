@@ -1,136 +1,57 @@
-import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import { IPC, type WhenTerminalApi } from '@shared/types'
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { IPC, type AppInfo, type AppState, type BranchInfo, type PtyInfo, type ShellOption, type TerminalShell, type UpdateState, type WindowMode } from '@shared/types'
+import type { Settings } from '@shared/keymap'
+import type { Api } from '@shared/api'
 
-function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
-  const listener = (_e: IpcRendererEvent, payload: T): void => cb(payload)
-  ipcRenderer.on(channel, listener)
-  return () => ipcRenderer.removeListener(channel, listener)
+// sandbox 프리로드: electron 밖의 모듈은 import하지 않는다 (@shared 상수는 번들에 들어가므로 괜찮다)
+
+type Off = () => void
+function on<A extends unknown[]>(channel: string, cb: (...args: A) => void): Off {
+  const fn = (_e: IpcRendererEvent, ...args: unknown[]): void => cb(...(args as A))
+  ipcRenderer.on(channel, fn)
+  return () => ipcRenderer.removeListener(channel, fn)
 }
 
-const api: WhenTerminalApi = {
-  getHotkey: () => ipcRenderer.invoke(IPC.getHotkey),
-  listProjects: () => ipcRenderer.invoke(IPC.listProjects),
-  addProject: () => ipcRenderer.invoke(IPC.addProject),
-  removeProject: (projectId) => ipcRenderer.invoke(IPC.removeProject, projectId),
-  moveProject: (projectId, to) => ipcRenderer.invoke(IPC.moveProject, projectId, to),
-  addConversation: (projectId, worktree) => ipcRenderer.invoke(IPC.addConversation, projectId, worktree),
-  moveConversation: (projectId, conversationId, beforeId) => ipcRenderer.invoke(IPC.moveConversation, projectId, conversationId, beforeId),
-  closeConversation: (projectId, conversationId) => ipcRenderer.invoke(IPC.closeConversation, projectId, conversationId),
-  reopenConversation: (projectId, conversationId) => ipcRenderer.invoke(IPC.reopenConversation, projectId, conversationId),
-  saveTask: (projectId, conversationId, task) => ipcRenderer.invoke(IPC.saveTask, projectId, conversationId, task),
-  startTask: (projectId, text, continueId) => ipcRenderer.invoke(IPC.startTask, projectId, text, continueId),
-  send: (projectId, conversationId, text, after) => ipcRenderer.invoke(IPC.send, projectId, conversationId, text, after),
-  interrupt: (projectId, conversationId) => ipcRenderer.invoke(IPC.interrupt, projectId, conversationId),
-  renameConversation: (projectId, conversationId, title) => ipcRenderer.invoke(IPC.renameConversation, projectId, conversationId, title),
-  stopTask: (projectId, conversationId, taskId) => ipcRenderer.invoke(IPC.stopTask, projectId, conversationId, taskId),
-  taskOutput: (projectId, conversationId, taskId) => ipcRenderer.invoke(IPC.taskOutput, projectId, conversationId, taskId),
-  setMode: (projectId, conversationId, mode) => ipcRenderer.invoke(IPC.setMode, projectId, conversationId, mode),
-  respondPermission: (projectId, conversationId, requestId, decision, extra) =>
-    ipcRenderer.invoke(IPC.respondPermission, projectId, conversationId, requestId, decision, extra),
-  dropQueued: (projectId, conversationId, queuedId) => ipcRenderer.invoke(IPC.dropQueued, projectId, conversationId, queuedId),
-  toolResult: (projectId, conversationId, toolUseId) => ipcRenderer.invoke(IPC.toolResult, projectId, conversationId, toolUseId),
-  toolImages: (projectId, conversationId, toolUseId) => ipcRenderer.invoke(IPC.toolImages, projectId, conversationId, toolUseId),
-  rewind: (projectId, conversationId, uuid, scope, dryRun) => ipcRenderer.invoke(IPC.rewind, projectId, conversationId, uuid, scope, dryRun),
-  listSessions: (projectId) => ipcRenderer.invoke(IPC.listSessions, projectId),
-  attachSession: (projectId, conversationId, sessionId, title, where) => ipcRenderer.invoke(IPC.attachSession, projectId, conversationId, sessionId, title, where),
-  forkConversation: (projectId, conversationId, title) => ipcRenderer.invoke(IPC.forkConversation, projectId, conversationId, title),
-  mcpStatus: (projectId, conversationId) => ipcRenderer.invoke(IPC.mcpStatus, projectId, conversationId),
-  mcpReconnect: (projectId, conversationId, name) => ipcRenderer.invoke(IPC.mcpReconnect, projectId, conversationId, name),
-  mcpToggle: (projectId, conversationId, name, enabled) => ipcRenderer.invoke(IPC.mcpToggle, projectId, conversationId, name, enabled),
-  mcpAuthenticate: (projectId, conversationId, name) => ipcRenderer.invoke(IPC.mcpAuthenticate, projectId, conversationId, name),
-  mcpAuthCallback: (projectId, conversationId, name, callbackUrl) => ipcRenderer.invoke(IPC.mcpAuthCallback, projectId, conversationId, name, callbackUrl),
-  refreshConversation: (projectId, conversationId) => ipcRenderer.invoke(IPC.refreshConversation, projectId, conversationId),
-  listAgents: (projectId) => ipcRenderer.invoke(IPC.listAgents, projectId),
-  permissionsInfo: (projectId, conversationId) => ipcRenderer.invoke(IPC.permissionsInfo, projectId, conversationId),
-  setPermissionRule: (projectId, source, kind, rule, on) => ipcRenderer.invoke(IPC.setPermissionRule, projectId, source, kind, rule, on),
-  addDirectory: (projectId, conversationId, path, remove) => ipcRenderer.invoke(IPC.addDirectory, projectId, conversationId, path, remove),
-  memoryFiles: (projectId) => ipcRenderer.invoke(IPC.memoryFiles, projectId),
-  openPath: (path, create) => ipcRenderer.invoke(IPC.openPath, path, create),
-  exportConversation: (projectId, conversationId) => ipcRenderer.invoke(IPC.exportConversation, projectId, conversationId),
-  diagnose: (renderer) => ipcRenderer.invoke(IPC.diagnose, renderer),
-  rendererMemory: async () => {
-    const safe = <T>(f: () => T): T | string => {
-      try {
-        return f()
-      } catch (err) {
-        return String(err)
-      }
-    }
-    return { blink: safe(() => process.getBlinkMemoryInfo()), heap: safe(() => process.getHeapStatistics()), process: await process.getProcessMemoryInfo().catch((err) => String(err)) }
-  },
-  sessionStatus: (projectId, conversationId) => ipcRenderer.invoke(IPC.sessionStatus, projectId, conversationId),
-  accountStatus: (refresh) => ipcRenderer.invoke(IPC.accountStatus, refresh),
-  loginCommand: () => ipcRenderer.invoke(IPC.loginCommand),
-  accounts: () => ipcRenderer.invoke(IPC.accounts),
-  switchAccount: (id) => ipcRenderer.invoke(IPC.switchAccount, id),
-  prewarm: () => ipcRenderer.invoke(IPC.prewarm),
-  quickProject: () => ipcRenderer.invoke(IPC.quickProject),
-  setTag: (projectId, conversationId, tag) => ipcRenderer.invoke(IPC.setTag, projectId, conversationId, tag),
-  approveDenied: (projectId, conversationId, calls) => ipcRenderer.invoke(IPC.approveDenied, projectId, conversationId, calls),
-  command: (projectId, conversationId, text) => ipcRenderer.invoke(IPC.command, projectId, conversationId, text),
-  shellOutput: (projectId, conversationId, result) => ipcRenderer.invoke(IPC.shellOutput, projectId, conversationId, result),
-  setRemote: (projectId, conversationId, on) => ipcRenderer.invoke(IPC.setRemote, projectId, conversationId, on),
-  compact: (projectId, conversationId, instructions) => ipcRenderer.invoke(IPC.compact, projectId, conversationId, instructions),
-  clear: (projectId, conversationId) => ipcRenderer.invoke(IPC.clear, projectId, conversationId),
-  listCommands: (projectId) => ipcRenderer.invoke(IPC.listCommands, projectId),
-  peek: (projectId, conversationId) => ipcRenderer.invoke(IPC.peek, projectId, conversationId),
-  searchFiles: (projectId, conversationId, query, all) => ipcRenderer.invoke(IPC.searchFiles, projectId, conversationId, query, all),
-  listDir: (projectId, conversationId, dir) => ipcRenderer.invoke(IPC.listDir, projectId, conversationId, dir),
-  viewFile: (projectId, conversationId, path, offset) => ipcRenderer.invoke(IPC.viewFile, projectId, conversationId, path, offset),
-  fileImages: (urls) => ipcRenderer.invoke(IPC.fileImages, urls),
-  localImage: (projectId, conversationId, path) => ipcRenderer.invoke(IPC.localImage, projectId, conversationId, path),
-  pathForFile: (file) => webUtils.getPathForFile(file),
-  saveImage: (data, ext) => ipcRenderer.invoke(IPC.saveImage, data, ext),
-  worktreeChanges: (projectId, conversationId) => ipcRenderer.invoke(IPC.worktreeChanges, projectId, conversationId),
-  worktreeState: (projectId, conversationId) => ipcRenderer.invoke(IPC.worktreeState, projectId, conversationId),
-  worktreeMerge: (projectId, conversationId, squash) => ipcRenderer.invoke(IPC.worktreeMerge, projectId, conversationId, squash),
-  worktreeUpdate: (projectId, conversationId) => ipcRenderer.invoke(IPC.worktreeUpdate, projectId, conversationId),
-  worktreePush: (projectId, conversationId) => ipcRenderer.invoke(IPC.worktreePush, projectId, conversationId),
-  worktreeAbortMerge: (projectId, conversationId) => ipcRenderer.invoke(IPC.worktreeAbortMerge, projectId, conversationId),
-  worktreeDiscard: (projectId, conversationId) => ipcRenderer.invoke(IPC.worktreeDiscard, projectId, conversationId),
-  pickFiles: () => ipcRenderer.invoke(IPC.pickFiles),
-  listModels: (projectId) => ipcRenderer.invoke(IPC.listModels, projectId),
-  setModel: (projectId, conversationId, option) => ipcRenderer.invoke(IPC.setModel, projectId, conversationId, option),
-  getEffort: (projectId, conversationId) => ipcRenderer.invoke(IPC.getEffort, projectId, conversationId),
-  setEffort: (projectId, conversationId, effort) => ipcRenderer.invoke(IPC.setEffort, projectId, conversationId, effort),
-  gitBranch: (projectId, conversationId) => ipcRenderer.invoke(IPC.gitBranch, projectId, conversationId),
-  gitOverview: (projectId, conversationId) => ipcRenderer.invoke(IPC.gitOverview, projectId, conversationId),
-  gitLog: (projectId, conversationId, ref, skip) => ipcRenderer.invoke(IPC.gitLog, projectId, conversationId, ref, skip),
-  gitDiff: (projectId, conversationId, target) => ipcRenderer.invoke(IPC.gitDiff, projectId, conversationId, target),
-  gitCheckout: (projectId, conversationId, branch) => ipcRenderer.invoke(IPC.gitCheckout, projectId, conversationId, branch),
-  gitCommit: (projectId, conversationId, path, message) => ipcRenderer.invoke(IPC.gitCommit, projectId, conversationId, path, message),
-  loadHistory: (projectId, conversationId) => ipcRenderer.invoke(IPC.loadHistory, projectId, conversationId),
-  initialSettings: ipcRenderer.sendSync(IPC.getSettingsSync),
-  appInfo: ipcRenderer.sendSync(IPC.appInfo),
-  setSettings: (settings) => ipcRenderer.invoke(IPC.setSettings, settings),
-  onSettingsChanged: (cb) => subscribe(IPC.settingsChanged, cb),
-  onOpenSettings: (cb) => subscribe(IPC.openSettings, () => cb()),
-  onNavigate: (cb) => subscribe(IPC.navigate, cb),
-  onGoHome: (cb) => subscribe(IPC.goHome, () => cb()),
-  onToggleSplit: (cb) => subscribe(IPC.toggleSplit, () => cb()),
-  setSplitState: (info) => ipcRenderer.send(IPC.splitState, info),
-  onGuestKey: (cb) => subscribe(IPC.guestKey, cb),
-  setBadge: (waiting, unread) => ipcRenderer.send(IPC.setBadge, waiting, unread),
-  onEvent: (cb) => subscribe(IPC.event, cb),
-  onProjectsChanged: (cb) => subscribe(IPC.projectsChanged, cb),
-  onRateLimit: (cb) => subscribe(IPC.rateLimit, cb),
-  getUsage: (refresh) => ipcRenderer.invoke(IPC.getUsage, refresh),
-  onUsage: (cb) => subscribe(IPC.usage, cb),
-  onAccountsChanged: (cb) => subscribe(IPC.accountsChanged, cb),
-  searchConversations: (query) => ipcRenderer.invoke(IPC.searchConversations, query),
-  terminalOpen: (projectId, conversationId, termId, cols, rows, shell) => ipcRenderer.invoke(IPC.terminalOpen, projectId, conversationId, termId, cols, rows, shell),
-  terminalShells: () => ipcRenderer.invoke(IPC.terminalShells),
-  notifyTerminal: (projectId, conversationId, termId, title, body) => ipcRenderer.send(IPC.terminalNotify, projectId, conversationId, termId, title, body),
-  terminalWrite: (termId, data) => ipcRenderer.send(IPC.terminalWrite, termId, data),
-  terminalResize: (termId, cols, rows) => ipcRenderer.send(IPC.terminalResize, termId, cols, rows),
-  terminalClose: (termId) => ipcRenderer.invoke(IPC.terminalClose, termId),
-  onTerminalData: (cb) => subscribe(IPC.terminalData, cb),
-  onTerminalExit: (cb) => subscribe(IPC.terminalExit, cb),
-  getUpdate: () => ipcRenderer.invoke(IPC.getUpdate),
-  checkUpdate: () => ipcRenderer.invoke(IPC.checkUpdate),
-  applyUpdate: () => ipcRenderer.send(IPC.applyUpdate),
-  onUpdate: (cb) => subscribe(IPC.updateChanged, cb),
-  onWindowShown: (cb) => subscribe(IPC.windowShown, cb),
+const api: Api = {
+  appInfo: (): Promise<AppInfo> => ipcRenderer.invoke(IPC.appInfo),
+  getState: (): Promise<AppState> => ipcRenderer.invoke(IPC.stateGet),
+  addProject: (): Promise<string | null> => ipcRenderer.invoke(IPC.projectAdd),
+  removeProject: (id: string): Promise<void> => ipcRenderer.invoke(IPC.projectRemove, id),
+  renameProject: (id: string, name: string): Promise<void> => ipcRenderer.invoke(IPC.projectRename, id, name),
+  moveProject: (id: string, beforeId: string | null): Promise<void> => ipcRenderer.invoke(IPC.projectMove, id, beforeId),
+  selectProject: (id: string): Promise<void> => ipcRenderer.invoke(IPC.projectSelect, id),
+  addTab: (projectId: string, shell?: TerminalShell): Promise<string | null> => ipcRenderer.invoke(IPC.tabAdd, projectId, shell),
+  closeTab: (tabId: string): Promise<void> => ipcRenderer.invoke(IPC.tabClose, tabId),
+  selectTab: (tabId: string): Promise<void> => ipcRenderer.invoke(IPC.tabSelect, tabId),
+  renameTab: (tabId: string, title: string): Promise<void> => ipcRenderer.invoke(IPC.tabRename, tabId, title),
+  moveTab: (tabId: string, beforeId: string | null): Promise<void> => ipcRenderer.invoke(IPC.tabMove, tabId, beforeId),
+  setTabShell: (tabId: string, shell: TerminalShell): Promise<void> => ipcRenderer.invoke(IPC.tabShell, tabId, shell),
+  ptyOpen: (tabId: string, cols: number, rows: number): Promise<PtyInfo & { buffer: string }> => ipcRenderer.invoke(IPC.ptyOpen, tabId, cols, rows),
+  ptyWrite: (tabId: string, data: string): void => ipcRenderer.send(IPC.ptyWrite, tabId, data),
+  ptyResize: (tabId: string, cols: number, rows: number): void => ipcRenderer.send(IPC.ptyResize, tabId, cols, rows),
+  shells: (): Promise<ShellOption[]> => ipcRenderer.invoke(IPC.shells),
+  getSettings: (): Promise<Settings> => ipcRenderer.invoke(IPC.settingsGet),
+  setSettings: (patch: Partial<Settings>): Promise<{ settings: Settings; error?: string }> => ipcRenderer.invoke(IPC.settingsSet, patch),
+  windowMode: (): Promise<WindowMode> => ipcRenderer.invoke(IPC.windowMode),
+  toggleMode: (): Promise<WindowMode> => ipcRenderer.invoke(IPC.windowToggleMode),
+  hideWindow: (): Promise<void> => ipcRenderer.invoke(IPC.windowHide),
+  setDropdownHeight: (percent: number, save: boolean): Promise<void> => ipcRenderer.invoke(IPC.windowDropdownHeight, percent, save),
+  updateState: (): Promise<UpdateState> => ipcRenderer.invoke(IPC.updateGet),
+  checkUpdate: (): Promise<UpdateState> => ipcRenderer.invoke(IPC.updateCheck),
+  applyUpdate: (): Promise<void> => ipcRenderer.invoke(IPC.updateApply),
+  branch: (projectId: string): Promise<BranchInfo | null> => ipcRenderer.invoke(IPC.branch, projectId),
+  notifyDone: (tabId: string, title: string, body: string): Promise<void> => ipcRenderer.invoke(IPC.notifyDone, tabId, title, body),
+  openExternal: (url: string): Promise<void> => ipcRenderer.invoke(IPC.openExternal, url),
+
+  onPtyData: (cb: (tabId: string, data: string) => void): Off => on(IPC.ptyData, cb),
+  onPtyExit: (cb: (tabId: string, code: number) => void): Off => on(IPC.ptyExit, cb),
+  onState: (cb: (state: AppState) => void): Off => on(IPC.stateChanged, cb),
+  onSettings: (cb: (s: Settings) => void): Off => on(IPC.settingsChanged, cb),
+  onUpdate: (cb: (s: UpdateState) => void): Off => on(IPC.updateState, cb),
+  onWindowShown: (cb: (shown: boolean) => void): Off => on(IPC.windowShown, cb),
+  onMode: (cb: (mode: WindowMode) => void): Off => on(IPC.modeChanged, cb),
+  onNavigate: (cb: (tabId: string) => void): Off => on(IPC.navigate, cb),
+  onOpenSettings: (cb: () => void): Off => on(IPC.openSettings, cb),
 }
 
 contextBridge.exposeInMainWorld('api', api)

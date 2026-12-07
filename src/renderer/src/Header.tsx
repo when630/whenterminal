@@ -1,0 +1,170 @@
+import { useState } from 'react'
+import type { BranchInfo, Project, TabDef, WindowMode } from '@shared/types'
+import type { TabMeta } from './terminals'
+import { BranchIcon, BrandMark, ChevronDown, DropdownIcon, PlusIcon, SidebarIcon, TerminalIcon, WindowIcon, XIcon } from './icons'
+
+// 머리: 손잡이(일반 창은 빈 곳을 끌어 창을 옮긴다) → 탭 → 빈칸 → 정보 → 버튼.
+// 드롭다운에는 사이드바가 없으므로 머리 왼쪽의 프로젝트 버튼으로 프로젝트를 고른다
+
+export const tabTitle = (tab: TabDef, meta: TabMeta | undefined): string => tab.title ?? meta?.info?.shell ?? 'shell'
+
+export function Header({ mode, mac, project, metas, branch, armedClose, renaming, onPickProject, onSelectTab, onCloseTab, onNewTab, onRename, onRenameDone, onMoveTab, onToggleMode, onToggleSidebar, sidebar, onHide }: {
+  mode: WindowMode
+  mac: boolean
+  project: Project
+  metas: Record<string, TabMeta>
+  branch: BranchInfo | null
+  /** 닫기 확인을 기다리는 탭 (한 번 더 누르면 닫는다) */
+  armedClose: string | null
+  renaming: string | null
+  onPickProject: () => void
+  onSelectTab: (id: string) => void
+  onCloseTab: (id: string) => void
+  onNewTab: () => void
+  onRename: (id: string) => void
+  onRenameDone: (id: string, title: string | null) => void
+  onMoveTab: (id: string, beforeId: string | null) => void
+  onToggleMode: () => void
+  onToggleSidebar: () => void
+  sidebar: boolean
+  onHide: () => void
+}): React.JSX.Element {
+  const [drag, setDrag] = useState<string | null>(null)
+  const [over, setOver] = useState<string | null>(null)
+  const dropdown = mode === 'dropdown'
+
+  return (
+    <header className="head">
+      {dropdown ? (
+        <button type="button" className="btn sm" title="프로젝트를 골라요" onClick={onPickProject} style={{ gap: 8 }}>
+          <BrandMark size={18} />
+          {project.name}
+          <ChevronDown className="ico sm" />
+        </button>
+      ) : (
+        <div className="brand">
+          <BrandMark />
+        </div>
+      )}
+      <nav className="tabs" aria-label={`${project.name} 탭`} onDragLeave={() => setOver(null)}>
+        {project.tabs.map((tab) => {
+          const meta = metas[tab.id]
+          const on = tab.id === project.activeTab
+          return (
+            <div
+              key={tab.id}
+              role="tab"
+              aria-selected={on}
+              tabIndex={-1}
+              className={`tab ${on ? 'on' : ''} ${over === tab.id && drag !== tab.id ? 'drop-before' : ''}`}
+              draggable={renaming !== tab.id}
+              onDragStart={(e) => {
+                setDrag(tab.id)
+                e.dataTransfer.effectAllowed = 'move'
+              }}
+              onDragOver={(e) => {
+                if (!drag) return
+                e.preventDefault()
+                setOver(tab.id)
+              }}
+              onDrop={(e) => {
+                e.preventDefault()
+                if (drag && drag !== tab.id) onMoveTab(drag, tab.id)
+                setDrag(null)
+                setOver(null)
+              }}
+              onDragEnd={() => {
+                setDrag(null)
+                setOver(null)
+              }}
+              onMouseDown={(e) => {
+                // 가운데 버튼으로 닫기
+                if (e.button === 1) {
+                  e.preventDefault()
+                  onCloseTab(tab.id)
+                }
+              }}
+              onClick={() => onSelectTab(tab.id)}
+              onDoubleClick={() => onRename(tab.id)}
+            >
+              <TerminalIcon className="ico sm" />
+              {renaming === tab.id ? (
+                <input
+                  autoFocus
+                  defaultValue={tab.title ?? ''}
+                  placeholder={meta?.info?.shell ?? 'shell'}
+                  aria-label="탭 이름"
+                  data-keys-own="true"
+                  onFocus={(e) => e.currentTarget.select()}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) onRenameDone(tab.id, e.currentTarget.value)
+                    else if (e.key === 'Escape') onRenameDone(tab.id, null)
+                    e.stopPropagation()
+                  }}
+                  onBlur={(e) => onRenameDone(tab.id, e.currentTarget.value)}
+                />
+              ) : (
+                <span>{tabTitle(tab, meta)}</span>
+              )}
+              {meta?.done && !on && <span className="dot lime" title="명령이 끝났어요" />}
+              {meta?.exited !== undefined && <span className="st">EXITED</span>}
+              <button
+                type="button"
+                className={`x ${armedClose === tab.id ? 'armed' : ''}`}
+                title={armedClose === tab.id ? '한 번 더 누르면 닫아요' : '탭 닫기'}
+                aria-label="탭 닫기"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onCloseTab(tab.id)
+                }}
+              >
+                <XIcon className="ico sm" />
+              </button>
+            </div>
+          )
+        })}
+        <button
+          type="button"
+          className="ibtn"
+          title="새 셸 탭"
+          aria-label="새 셸 탭"
+          onClick={onNewTab}
+          onDragOver={(e) => {
+            if (drag) e.preventDefault()
+          }}
+          onDrop={() => {
+            if (drag) onMoveTab(drag, null)
+            setDrag(null)
+          }}
+        >
+          <PlusIcon />
+        </button>
+      </nav>
+      <div className="sp" />
+      {branch && (
+        <div className="info" title={branch.dirty ? '커밋 안 한 변경이 있어요' : undefined}>
+          <BranchIcon className="ico sm" />
+          <span className="mono">
+            {branch.branch}
+            {branch.dirty ? '*' : ''}
+          </span>
+        </div>
+      )}
+      {!dropdown && (
+        <button type="button" className={`ibtn ${sidebar ? 'on' : ''}`} title="사이드바" aria-label="사이드바 보이기·숨기기" aria-pressed={sidebar} onClick={onToggleSidebar}>
+          <SidebarIcon />
+        </button>
+      )}
+      <button type="button" className="ibtn" title={dropdown ? '일반 창으로' : '드롭다운으로'} aria-label={dropdown ? '일반 창으로' : '드롭다운으로'} onClick={onToggleMode}>
+        {dropdown ? <WindowIcon /> : <DropdownIcon />}
+      </button>
+      {/* macOS 일반 창은 신호등이 닫기를 맡는다 */}
+      {!(mac && !dropdown) && (
+        <button type="button" className="ibtn" title="숨기기" aria-label="창 숨기기" onClick={onHide}>
+          <XIcon />
+        </button>
+      )}
+    </header>
+  )
+}

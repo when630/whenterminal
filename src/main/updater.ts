@@ -4,10 +4,10 @@ import { dirname, join } from 'node:path'
 import electronUpdater from 'electron-updater'
 import type { UpdateState } from '@shared/types'
 
-// 자동 업데이트: GitHub 릴리즈(공개 저장소)를 본다.
-// - Windows 설치판(NSIS): electron-updater가 latest.yml을 읽어 백그라운드로 받고, 재시작(또는 종료) 때 설치
-// - 그 밖(Windows zip, macOS 임시 서명): 스스로 바꿀 수 없으므로 새 릴리즈만 알아채고 릴리즈 페이지로 안내.
-//   macOS는 Squirrel.Mac이 서명을 검증하는데 임시 서명은 빌드마다 달라져 설치가 막힌다
+// 자동 업데이트: GitHub 릴리즈(공개 저장소)를 본다. 이전 에이전트 앱(커밋 5d48a33)의 updater.ts에서 가져왔다.
+// - Windows 설치판(NSIS): electron-updater가 latest.yml을 읽어 받고, 재시작(또는 종료) 때 설치
+// - 그 밖(Windows zip, macOS 임시 서명): 새 릴리즈만 알아채고 릴리즈 페이지로 안내
+// 이전 앱의 릴리즈(v0.1.0~v0.59.1)는 2026-12-07에 모두 지웠다
 
 const REPO = 'when630/whenterminal'
 const FIRST_CHECK_MS = 15_000
@@ -18,10 +18,12 @@ function isNsisInstall(): boolean {
   return app.isPackaged && process.platform === 'win32' && existsSync(join(dirname(process.execPath), `Uninstall ${app.getName()}.exe`))
 }
 
-/** '0.10.0' > '0.9.1'. 숫자 부분만 비교한다 (릴리즈는 v0.3.0 같은 정식 버전만 낸다) */
+const parts = (v: string): number[] => v.split(/[.-]/).map((n) => parseInt(n, 10) || 0)
+
+/** '0.10.0' > '0.9.1'. 숫자 부분만 비교한다 */
 function isNewer(latest: string, current: string): boolean {
-  const a = latest.split(/[.-]/).map((n) => parseInt(n, 10) || 0)
-  const b = current.split(/[.-]/).map((n) => parseInt(n, 10) || 0)
+  const a = parts(latest)
+  const b = parts(current)
   for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
   return false
 }
@@ -44,7 +46,7 @@ export class Updater {
     return this.state
   }
 
-  /** 패키징한 앱에서만 주기적으로 확인한다 (개발 실행은 설정의 CHECK로만) */
+  /** 패키징한 앱에서만 주기적으로 확인한다 (개발 실행은 설정의 Check로만) */
   start(): void {
     if (!app.isPackaged) return
     setTimeout(() => void this.check(), FIRST_CHECK_MS)
@@ -56,7 +58,6 @@ export class Updater {
   }
 
   async check(): Promise<UpdateState> {
-    // 받는 중이거나 받아 둔 업데이트가 있으면 다시 확인하지 않는다
     if (this.state.status === 'checking' || this.state.status === 'downloading' || this.state.status === 'ready') return this.state
     this.set({ status: 'checking', error: undefined })
     try {
@@ -72,7 +73,6 @@ export class Updater {
   apply(): void {
     if (this.state.status === 'ready') {
       this.beforeInstall()
-      // 조용히 설치하고(설치 마법사 없이) 끝나면 다시 실행
       this.autoUpdater.quitAndInstall(true, true)
       return
     }
@@ -92,22 +92,21 @@ export class Updater {
     const rel = (await res.json()) as { tag_name: string; html_url: string }
     const latest = rel.tag_name.replace(/^v/, '')
     if (isNewer(latest, this.state.current)) this.set({ status: 'available', latest, url: rel.html_url })
-    else this.set({ status: 'latest', latest })
+    else this.set({ status: 'latest', latest: this.state.current })
   }
 
   private wireAutoUpdater(): void {
     const u = this.autoUpdater
     u.autoDownload = true
     u.autoInstallOnAppQuit = true
-    // 기본값(false)이면 릴리즈 피드를 받은 뒤 github.com/…/releases/latest 페이지로 최신 태그를 한 번 더 묻는데,
-    // 이 페이지가 저장소에 따라 504로 오래 막히는 일이 있다(2026-11-09). true면 피드의 맨 위 정식 버전을 바로 쓴다.
-    // 사전 릴리즈는 내지 않으므로 고르는 버전은 같다 (지금 버전에 사전 릴리즈 표시가 없으면 alpha·beta 외 채널은 건너뛴다)
+    // 릴리즈 피드의 맨 위 정식 버전을 바로 쓴다 (/releases/latest 페이지가 504로 막힌 적이 있다, 2026-11-09).
+    // 사전 릴리즈를 내면 그게 바로 업데이트로 잡힌다 — 사전 릴리즈를 쓰려면 이 설정부터 바꿀 것
     u.allowPrerelease = true
     u.logger = null
     u.on('update-available', (info) =>
       this.set({ status: 'downloading', latest: info.version, percent: 0, url: `https://github.com/${REPO}/releases/tag/v${info.version}` }),
     )
-    u.on('update-not-available', (info) => this.set({ status: 'latest', latest: info.version }))
+    u.on('update-not-available', () => this.set({ status: 'latest', latest: this.state.current }))
     u.on('download-progress', (p) => this.set({ status: 'downloading', percent: Math.round(p.percent) }))
     u.on('update-downloaded', (info) => this.set({ status: 'ready', latest: info.version, percent: 100 }))
     u.on('error', (err) => this.set({ status: 'error', error: err?.message ?? String(err) }))

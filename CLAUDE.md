@@ -1,246 +1,43 @@
 # WHENTERMINAL
 
-개인 전용 상주형 Claude 에이전트 데스크톱 앱. Claude Agent SDK(`@anthropic-ai/claude-agent-sdk`)를 Electron 메인 프로세스에서 돌리고, 프로젝트별 대화를 카드로 나열해 키보드로 오간다. 기획: `docs/기획서_v0.1.md`.
+개인용 상주 터미널 데스크톱 앱. 전역 키로 내려오는 키보드 중심 터미널에 프로젝트별 셸 탭·서비스 탭(늘 켜 두는 프로세스)·SSH 탭을 두고, MCP 서버로 외부 에이전트가 터미널을 읽고 쓰게 한다. 앱 안에 AI는 없다. 기획: `docs/기획서_v1.0.md`.
+
+- 2026-12-07에 저장소를 비우고 다시 시작했다. 이전 앱(Claude 에이전트 앱, 기능은 whenchat으로 옮겨 감)의 코드는 main의 커밋 `5d48a33`(v0.59.1, 릴리즈·태그는 지움)에 있다. 가져올 파일 목록은 기획서 8장. 꺼낼 때는 `git show 5d48a33:<경로>`
+- 지금 단계: M1(뼈대) — 창(드롭다운·일반)·전역 키·트레이·프로젝트·셸 탭·셸 고르기·찾기·링크·복사·설정·FOG 밝게/어둡게·자동 업데이트. 화면 시안: https://claude.ai/artifact/SjXXwYsn1mpsQyV5w9isME. 버전은 0.1.0부터
 
 ## 명령
 
-- `npm run dev` — 개발 실행 (renderer HMR)
+- `npm run dev` — 개발 실행 (데이터 폴더 `%APPDATA%\whenterminal-dev`, 설치판과 섞이지 않음)
 - `npm run typecheck` — main/preload(`tsconfig.node.json`) + renderer(`tsconfig.web.json`)
 - `npm run build` — `out/`으로 빌드
-- `npm run smoke` — SDK 단발 호출로 구독 인증 확인 (`apiKeySource=none`이면 구독)
-- `npm run test:e2e` — 실제 앱(out/)을 Playwright로 띄워 조작하는 테스트. 모델을 부르지 않음 (설정·단축키·/·@ 메뉴·첨부·대화 닫기·보고함·작업 공간·긴 알림 접기·파일 찾기·명령 팔레트·git 화면). 기능을 바꾸면 이걸 먼저 돌릴 것
-- `npm run test:e2e:live` — 모델을 실제로 부르는 `@live` 테스트 (승인 흐름·대기열·컴팩트·클리어). 구독 사용량을 조금 씀
-  - 테스트마다 임시 사용자 데이터·프로젝트를 만든다(`tests/e2e/fixtures.ts`의 `seed`). 실제 데이터는 건드리지 않음
-  - 파일 3개를 함께 돌린다(`workers: 3`, 파일 안의 테스트는 차례로). 일부만: `npm run test:e2e -- terminal`(파일 이름), `-- -g "검색"`(테스트 이름)
-  - 끝난 앱은 정상 종료를 기다리지 않고 프로세스 트리째 끝낸다(`quit`). 그 순간 CLI가 띄우던 자식(rg 모드 claude.exe·git)은 일시 중단 상태로 부모만 잃고 남아 임시 폴더를 잡으므로, 못 지운 폴더는 적어 두었다가(`removeRoot` → `WT_E2E_LEFTOVER`) 맨 끝에 `global-setup.ts`가 그런 프로세스를 끝내고 지운다. `makeEnv`를 직접 부른 테스트는 `quit` 뒤에 `removeRoot`도 부를 것. 시간을 기다리는 동작은 테스트에서 줄여 쓴다(예: 터미널 명령 끝남 기준 `window.__termLongMs`)
-- `npm run test:session` — `AgentSession` 통합 테스트 (권한 요청→허용→파일 생성). 구독 사용량을 조금 씀
-- `npm run test:steer` — 실행 중에 보낸 메시지 통합 테스트 (haiku): 지금 턴에 끼워 넣기(folded·같은 작업)·Esc로 함께 멈춤(새 턴 없음)·끝난 뒤 보내기(after). 짧은 모델 호출 3번
-- `npm run test:spare` — CLI 미리 띄우기 통합 테스트 (스페어 claim으로 답 받기, 프로젝트 설정 `model` 때문에 claim이 거절되면 `query()` 폴백). 짧은 모델 호출 2번
-- `npm run test:remote` — Remote Control(`/remote`) 통합 테스트: 켜면 링크, CLI를 다시 띄워도 같은 링크로 다시 붙음, 끄기. 모델은 부르지 않지만 claude.ai에 원격 세션이 하나 생긴다. `node out/test/remote-test.mjs --wait`면 끄기 전에 기다려 claude.ai에서 보낸 메시지가 어떻게 오는지 찍는다
-  - 이 테스트들은 Electron 없이 node로 돌리므로 esbuild `--alias:electron=./scripts/electron-stub.ts`로 `app.isPackaged`만 대역을 끼운다
+- `npm run icon` — `build/icon.svg` → 설치 파일·창·트레이 아이콘 (`scripts/render-icon.cjs`)
+- `npm run dist:win` / `dist:mac` — 설치 파일 (`release/`)
+- 임시 데이터로 띄우기: 환경 변수 `WT_USER_DATA=<폴더>` (테스트·데모용, `terminal.json`·`settings.json`을 미리 넣어 둔다)
 
 ## 구조
 
-- `src/shared/types.ts` — 메인↔렌더러 공용 타입, IPC 채널, 상태/모드 정의. 새 IPC는 여기 → `src/main/index.ts` → `src/preload/index.ts` 순서로 추가
-- `src/main/agent/session.ts` — 대화 1개 = SDK `query()` 1개 (스트리밍 입력). `canUseTool`로 권한 요청을 렌더러에 넘기고 응답을 기다림
-- `src/main/agent/manager.ts` — 대화별 세션 보관. 동시 실행 제한(OPEN-003)은 여기에
-- 세션 관리: 대화 하나 = SDK 세션 하나이고, 같은 대화의 메시지는 같은 세션에 이어진다. 홈 작업 지시창은 작업마다 새 대화를 만든다
-  - 모델은 세션마다 다를 수 있다. 매 턴 시작 메시지(`system/init`)의 `model`을 받아 `Conversation.model/modelLabel`에 저장. 표시 이름은 `supportedModels()`에서 ID가 정확히 같은 행만 쓰고(별칭 행은 '기본값' 같은 이름이라 제외), 없으면 `modelLabel()`이 ID를 풀어 쓴다
-  - 대화창 상단 둘째 줄: 왼쪽 하위 대화 탭, 오른쪽 모델·effort·모드(누르면 다음 모드)
-  - effort(`EffortPicker`, 키맵 `cycleEffort`): 고른 값은 `Conversation.effort`. 마지막으로 고른 값(질문 창 제외)은 `userData/prefs.json`의 `lastEffort`로 기억해 새 대화가 그 값으로 시작한다(`store.setLastEffort`, 기본값으로 되돌리면 잊음). 세션 시작 옵션 `effort`, 살아 있으면 `applyFlagSettings({ effortLevel })`(null이면 모델 기본값). SDK의 `system/init`에는 effort가 오지 않으므로, 고르지 않았을 때는 `resolveSettings`의 `modelSettings[모델].effortLevel`·`effortLevel`을 흐리게 보인다. 단계는 `supportedModels()`의 `supportedEffortLevels`
-  - 브랜치: 대화창 위 경로 줄에 `BRANCH 이름`(*는 커밋 안 한 변경). `branchOf(cwdOf)`(worktree.ts)를 대화를 열 때·상태가 바뀔 때·창 focus·30초마다 읽는다
-  - 대화창을 열거나 대화를 옮기면 입력창에 포커스를 주고 커서를 써 둔 글의 끝에 둔다(`caretPlaced`, 처음 그려진 textarea는 커서가 맨 앞이다)
-  - 기록 따라가기(Chat `stick`): 맨 아래(80px 안)면 따라가고, 위로 올렸을 때(scrollTop이 줄 때)만 놓는다(따라 내려가는 부드러운 스크롤 도중에 놓치지 않게). 기록 줄마다 ResizeObserver를 걸어 답이 길어지는 것도 따라간다. 놓은 동안은 sticky `.to-bottom`(LATEST)·키맵 `scrollBottom`(기본 `Ctrl+Shift+G`, 세부 화면이 떠 있으면 대화 기록으로 돌아가서)으로 돌아가고, 메시지를 보내면 다시 따라간다. 입력창(대화창·질문 창)에서 PageUp/PageDown(수정 키 없이)은 커서 대신 기록을 한 화면(85%)씩 넘긴다(`pageScroll`, 메뉴가 열려 있으면 안 함)
-  - 입력 초안(`drafts.ts` `useDraft`): 대화마다(`대화 ID`)·홈 작업 지시창은 프로젝트마다(`home:프로젝트 ID`) localStorage에. 보내면 지운다. 없어진 대화의 초안은 앱을 켤 때 `pruneDrafts`
-  - 대화창을 열면 메시지 없이 `peek`으로 컨텍스트 사용률·모델을 읽는다 (저장된 세션을 이어 연 CLI 또는 빈 CLI에서 `getContextUsage` 후 바로 닫음, 0.3~0.7초)
-  - CLI 미리 띄우기(`agent/spare.ts` `SpareKeeper`, SDK `prewarm` 알파 API): 홈 작업 지시창·세션 없는 대화의 입력창에 글을 치기 시작하면 `IPC.prewarm` → 스페어 CLI 하나를 주차해 둔다(10분 안 쓰면 닫음, 주차 중 약 250MB). 새 세션(이어 열기 아님)의 첫 메시지는 `takeSpare`로 가져가 `claim`(폴더·모드·모델·`settings.effortLevel`). 세션마다 같은 옵션은 `baseOptions()` 한 곳에 (prewarm 때 고정되므로 여기에 넣지 않은 옵션은 claim할 수 없다). claim이 거절되면(`claimed` reject, `not_claimed` 결과) `query()`로 다시 띄우고 `inflight` 메시지를 다시 보낸다. 콜백(`canUseTool` 등)은 `SessionCallbacks` 묶음을 `bind`로 세션에 연결
-  - Esc(interrupt)는 지금 턴만 끊는다. 백그라운드 셸·모니터는 남고 `stopTask`로 하나씩 멈춘다 (`perTaskStopAffordance: true`. 선언하지 않으면 CLI가 interrupt 때 모두 죽인다)
-  - 컨텍스트 사용률은 응답이 끝날 때마다 `getContextUsage({ detail: 'summary' })`로 받아 `Conversation.contextPercent`에 저장
-  - 컴팩트는 같은 세션에 `/compact`를 보낸다. 이때 오는 result는 작업 완료가 아니므로 상태·보고서를 바꾸지 않는다 (`manualCompact`)
-  - 대화 닫기는 세션을 끝내고(실행 중이면 중단) 대화를 목록에서 뺀다. 마지막 대화면 빈 대화를 새로 만든다. `Ctrl+W` 두 번·탭 × 두 번, `/close`는 바로 닫음. 확인 로직은 클리어와 같은 `confirmTwice`(App.tsx)
-  - 프로젝트 닫기: 사이드바 ×를 두 번 또는 대화창에서 `Ctrl+Shift+W` 두 번(`confirmTwice`의 `project`). 세션을 모두 끝내고 대기열에서 빼고, 변경 없는 작업 공간만 정리한 뒤 목록에서 뺀다(`disposeProject` → `store.removeProject`). 프로젝트 폴더는 건드리지 않는다
-  - 탭 제목(`agent/title.ts`, `Conversation.titleSource`): 새 세션의 첫 메시지(처음·클리어 뒤)를 보내면 규칙으로 다듬은 임시 제목(`draft`), 응답이 끝날 때마다 CLI가 세션마다 만드는 제목(`getSessionInfo().summary`, 첫 메시지와 같으면 아직 없음)으로 바꾼다(`auto`, 5초 뒤 한 번 더). 직접 붙인 이름(`custom`: 탭 더블클릭·`/rename 이름`·`Ctrl+Shift+E`)은 자동으로 바꾸지 않고 `renameSession`으로 세션 기록에도 남긴다. 모델을 따로 부르지 않는다
-  - 백그라운드 작업 알림(`<task-notification>`)은 CLI가 세션 기록의 사용자 메시지 자리에 넣지만 SDK로는 `system/task_notification`만 온다. 실시간은 그 이벤트, 되살린 기록은 `taskNote()`로 같은 한 줄 구분선(`TASK DONE · …`, `taskLine`)
-  - 사람이 보내지 않은 턴(백그라운드 작업 알림·Monitor·예약된 깨우기 등으로 CLI가 스스로 모델을 부름): 끝난 상태에서 최상위 `message_start`·답이 오면 `resumeTurn`이 다시 `running`으로, result에서 끝난다. 렌더러는 끝난 작업을 다시 열어(`RESUMED`) 같은 작업으로 이어 간다(걸린 시간은 `priorDurationMs`에 더한다). 자리를 기다리는(`queued`) 중에 온 이런 턴의 result는 상태·보고서를 바꾸지 않는다
-  - 턴 밖의 확인 요청(메인 턴이 끝난 뒤 백그라운드 에이전트가 묻는 것): `ask`가 그 전 상태를 `askFrom`에 두고, 답하면 RUNNING 대신 그 상태로 `quiet` status(보고서·DONE 알림 없음). 이때는 턴이 열린 게 아니라(`turnOpen`) 새 메시지를 들고 있지 않고 보내며, Esc는 요청만 거절한다
-  - 턴 끝 안전망: `subscriptionEnv`가 `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`을 넣어 `session_state_changed`를 받는다. `idle`이면 Esc의 `interrupted` 표시를 지우고, result 없이 RUNNING에 남았으면(보낸 메시지·확인 대기가 없을 때만) DONE으로. 세션을 바꿀 때(`switchSession`)도 `interrupted`·`quietCommand`를 비운다
-  - Remote Control(`/remote`, `/remote off`, 상단 `REMOTE` 배지를 누르면 링크 복사): 세션 `setRemote` → SDK `enableRemoteControl`(sdk.mjs에만 있고 sdk.d.ts에는 없는 숨은 API) → claude.ai 세션 링크. 연결 상태는 유니온 밖의 `system/bridge_state` → `remote` 이벤트. 원격 연결은 CLI 프로세스에 묶여 있어 다시 띄울 때(`recycle`·`switchSession`·갑자기 끝남, 마지막은 1분에 한 번)마다 `reattachSessionId`로 같은 원격 세션에 다시 붙는다. 앱을 다시 켜거나 클리어·닫기를 하면 꺼진다
-    - claude.ai에서 보낸 메시지는 SDK 스트림에 글이 오지 않고 `command_lifecycle`(`command_uuid`)만 온다. 이 앱이 보낸 uuid(`sentUuids`)가 아니면 원격 메시지로 보고 세션 기록에서 글을 읽어(`userMessageText`) `user` 이벤트(`remote`, 말풍선 라벨 `REMOTE`)로 보낸다. 읽는 동안(`remoteTurn`)은 `resumeTurn`이 앞 작업을 다시 열지 않는다. 승인은 앱·claude.ai 양쪽에 뜨고 claude.ai에서 답하면 `canUseTool`의 signal이 abort돼 승인창이 닫힌다. 앱 밖에서 끊긴 턴(result `terminal_reason` aborted_*)은 STOPPED
-  - 클리어는 세션을 닫고 `sessionId`를 지운다. 다음 메시지가 새 세션을 만든다. 실수 방지로 `Ctrl+L`을 3초 안에 두 번 눌러야 한다
-- `src/main/store.ts` — `userData/projects.json`에 프로젝트·대화·SDK 세션 ID 저장 (재시작 시 resume)
-- `src/main/deck.ts` — 스트림덱 플러그인용 로컬 HTTP 통로 `127.0.0.1:37630` (`/state`·`/events` SSE·`/open`·`/home`·`/split`·`/window`·`/usage/refresh`). 대화 상태·백그라운드 작업 수는 status·background 이벤트로만 알 수 있어 여기서 따로 들고 있고, 창 보이기·숨기기(`/window`)는 앞에 떠서 포커스가 있으면 숨기고 아니면 띄운다. 통로가 창을 띄울 때(`/window`·`/open`·`/home`·`/split`)는 `showFromBackground`: Windows는 다른 앱이 포커스를 가진 동안 백그라운드 프로세스의 show·focus를 막으므로(포커스 가로채기 방지) 최소화했다가 복원해 앞으로 끌어온다(그동안 `forcingFront`로 hideTaskbar의 트레이 숨김을 건너뜀). 전역 호출 키·트레이는 Windows가 활성화 권한을 주므로 `showWindow` 그대로. 창이 보이는지·포커스가 있는지는 메인이 창 이벤트로 `deck.setWindow`, 분할창 상태는 렌더러가 `IPC.splitState`로 알려 준다(`/split`은 `IPC.toggleSplit` → App `deckSplit`: 대화창이면 켜기·끄기, 홈이면 마지막 대화를 열고 나눔), 제목·목록 변화는 2초마다 비교해 보낸다. Host·Origin을 확인해 원격 사이트의 페이지는 막는다. 포트를 이미 쓰고 있으면(테스트 인스턴스 등) 통로 없이 돈다
-  - 플러그인: `integrations/ulanzi/com.ulanzi.whenterminal.ulanziPlugin` (Ulanzi Studio, HTML 주 서비스). 앱 패키지에는 들어가지 않는다. 통로의 응답 모양을 바꾸면 `plugin/app.js`도 맞출 것
-- `src/renderer/src/App.tsx` — 전역 키 처리 (기획서 7장 단축키 맵)
+- `src/shared/types.ts` — 공용 타입·IPC 채널. 새 IPC는 여기 → `src/main/index.ts` → `src/shared/api.ts`(렌더러가 보는 모양) → `src/preload/index.ts` 순서로
+- `src/shared/keymap.ts` — 동작(`ACTIONS`)·기본 키·설정 타입. 앱 키는 Ctrl+Shift / Ctrl+Alt / Ctrl+Tab만 (Ctrl+글자는 셸 것)
+- `src/main/index.ts` — 앱 시작·IPC·전역 호출 키·트레이·macOS 메뉴
+- `src/main/window.ts` — 창 하나를 두 모양으로: 드롭다운(커서가 있는 화면 위쪽 가운데, 늘 위, 작업 표시줄에서 빼고, 높이는 렌더러 아래 손잡이) / 일반 창(자리는 `window.json`). 숨기기는 포커스를 원래 창에 돌려주는 `hide()` 한 곳
+- `src/main/store.ts` — `userData/terminal.json`: 프로젝트·탭 구성만 (셸 출력은 저장하지 않음). Home 프로젝트(`HOME_PROJECT_ID`)는 지울 수 없다
+- `src/main/pty.ts` — 탭 하나 = node-pty 셸 하나(tabId). 셸 찾기(`availableShells`), 끝 20만 자 버퍼(렌더러를 새로 고치면 다시 그림, M2 MCP `read_tab`도 여기서). Windows는 `taskkill /T /F`로 끝낸다
+- `src/main/settings.ts` — `userData/settings.json`. `version: 1`이 없으면 이전 에이전트 앱 설정으로 보고 셸·로그인 실행·작업 표시줄만 옮긴다
+- `src/main/updater.ts` — GitHub 릴리즈 자동 업데이트(Windows 설치판은 받아서 설치, 나머지는 릴리즈 페이지 안내). `allowPrerelease = true`라 사전 릴리즈를 내면 바로 업데이트로 잡힌다. 이전 앱의 릴리즈·태그(v0.1.0~v0.59.1)는 2026-12-07에 모두 지웠다
+- `src/renderer/src/terminals.ts` — 탭마다 xterm 화면 하나(탭을 옮겨도 다시 붙임), 명령 끝남 감지(셸 통합 없이 Enter → 0.8초 잠잠 + 프롬프트), 링크(Ctrl+클릭), 복사·붙여넣기, 앱 키는 셸로 보내지 않음. 떠 있는 창(`role="dialog"`)이 열려 있으면 터미널이 포커스를 가져가지 않는다
+- `src/renderer/src/App.tsx` — 앱 키 처리(캡처 단계, `actionFor`)·배치·팔레트 항목. 두 번 눌러야 하는 동작은 `confirmTwice`(3초)
+- 스타일: `styles/tokens.css`(FOG 토큰) · `base.css` · `app.css`(배치·부품)
 
-## 규칙
+## 규칙 (이전 앱에서 이어받음)
 
-- 인증은 구독 전용: 자식 프로세스 env에서 `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN`을 제거한다 (`subscriptionEnv`). 이 동작을 바꾸지 말 것
-- SDK API는 추측하지 말고 `node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts`에서 확인
-- 권한 모드는 `MODE_CYCLE`(기본 → 편집 자동 허용 → 자동 → 플랜 → 바이패스). 자동(`auto`)은 모델 분류기가 승인/거절하고 판단 못 한 것만 `canUseTool`로 묻는다. 바이패스(`bypassPermissions`, 라벨 `BYPASS`)는 묻지 않고 모두 허용하며, 띄울 때 `allowDangerouslySkipPermissions`가 있어야 바꿀 수 있어 `baseOptions`에 넣어 두었다(미리 띄운 CLI도 이 모드로 claim되게). 모드 변경이 거절되면 원래 모드로 되돌리고, 세션이 스스로 바꾼 모드(status 메시지의 `permissionMode`)도 저장값에 맞춘다
-- `canUseTool` 옵션의 `defaultToNo`(한 키 승인 금지)와 `suppressAlwaysAllowRule`(항상 허용 금지)을 UI에서 반드시 지킨다
-  - '항상 허용'은 SDK `suggestions`를 그대로 `updatedPermissions`로 돌려준다. 범위는 CLI가 정한 대로(파일 편집은 이 세션의 acceptEdits, 폴더 밖 읽기는 세션, 명령·WebFetch는 프로젝트 `localSettings`)이고 넓히지 않는다. `describeAlways()`가 무엇을 어디까지 기억하는지 풀어 `PermissionRequest.always`로 보내고 버튼에 `npm view * · PROJECT`처럼 보인다(섞이면 가장 좁은 범위). 제안이 없으면(`cd .. && git status`처럼 이어 붙인 명령) 한 번 허용과 같으므로 `suppressAlwaysAllow`로 버튼·A 키를 감춘다
-- 대화창에서 `Esc`는 실행 중단 전용. 나가기(홈)는 `Ctrl+H` (기획서 초안의 ``Ctrl+` ``에서 변경)
-- 사용자는 40% 배열 키보드를 쓴다. 단축키는 알파벳 + Ctrl/Alt/Shift만으로 되게 하고, 숫자·방향키·F키·백틱은 보조로만 둔다 (`src/renderer/src/keys.ts`)
-  - 프로젝트 순서: 사이드바 줄을 끌어다 놓기(`Sidebar` `onMoveProject`) 또는 키맵 `projectUp`/`projectDown`(기본 `Alt+Shift+K/J`, 지금 연 프로젝트를 한 칸). `IPC.moveProject` → `store.moveProject`, 렌더러는 먼저 바꿔 보이고 `projectsChanged`로 맞춘다. 홈 열 글자·Alt+A~L은 이 순서를 따른다. 순서가 바뀌면 줄이 이전 자리에서 미끄러진다(하위 대화 펼침은 움직이지 않음)
-  - 프로젝트 이동: `Alt+A S D F G H J K L` = 1~9 (보조: `Ctrl+1~9`, 홈에서 `1~9`). 그래서 프로젝트는 `MAX_PROJECTS`(9)개까지만: 넘으면 렌더러가 사이드바 `flash`로 안내하고 메인 `addProject`도 null (OPEN-007)
-  - 홈 카드 선택: `H J K L` (보조: 방향키), 열기 `O`/`Enter`
-  - 중단: `Esc` / 선택 글자 없을 때 `Ctrl+C`. Esc 대체 키(Ctrl+[)는 두지 않는다. 닫기·취소도 모두 Esc
-  - 패널 세부 내용: `Ctrl+J`/`Ctrl+Shift+J` 패널 순서(AGENTS → BACKGROUND)대로 펼치고 마지막 다음은 대화 기록, `Ctrl+B` 돌아가기, `Ctrl+Shift+X` 펼친 작업 멈춤. App이 Chat의 `panelRef`(`PanelControl`)로 다룬다
-  - Alt 니모닉과 겹치지 않도록 Windows에서는 기본 메뉴를 없앴다 (`Menu.setApplicationMenu(null)`). 개발 중 `Ctrl+Shift+I` 개발자 도구, `Ctrl+Shift+R` 새로고침
-- 맞춤법 검사는 끈다(`webPreferences.spellcheck: false`)
-- Windows 창은 테두리 없는 창(`frame: false`): 제목 표시줄·창 버튼이 없다. 사이드바 로고(`.side .brand`, `-webkit-app-region: drag`)를 잡고 옮기고 더블클릭하면 최대화, 크기 조절은 가장자리, 닫기는 `Alt+F4`(트레이로 숨김). macOS는 기본 제목 표시줄 그대로
-- 창은 숨기거나 최소화해도 그리기를 멈추지 않는다(`backgroundThrottling: false`). 기본값이면 숨은 동안 그려 둔 화면을 버려 다시 열 때 바탕색(회색)만 한동안 보인다. 그래서 `document.hidden`은 늘 false이고, 메인이 hide·minimize·show·restore 때 `IPC.windowShown`을 보내 렌더러 `window-shown.ts`가 스스로 멈춘다: 지금 도는 애니메이션(CSS·`el.animate`, transition 제외)만 `document.getAnimations()`로 골라 `pause()`·다시 보이면 `play()`, `useNow`·터미널 커서 깜빡임 정지. `:root` 속성으로 모든 요소의 `animation-play-state`를 바꾸지 말 것(붙이고 뗄 때마다 문서 전체 스타일을 다시 계산해 요소 1만 개쯤에서 다시 열 때 60~70ms 멈췄다). 숨은 동안 도는 것을 새로 만들면 `onWindowShown`을 볼 것
-- Windows 창 가림 계산(`CalculateNativeWinOcclusion`)을 끈다(index.ts 맨 위 `disable-features`). 켜 두면 포커스가 오갈 때마다 다시 그리기를 멈췄다 시작해 0.7~1.4초 멈췄다(`/diag` showLag: blocking 0인 긴 프레임이 focus·blur 시각과 겹침). 비교할 때는 `WT_OCCLUSION=1`로 켠다. `disable-features`를 다른 곳에서 또 넣으면 앞 값을 덮으므로 한 줄에 쉼표로 모을 것
-- 창 숨기기(전역 호출 키로 끄기·Alt+F4·macOS 닫기)는 `hideWindow()` 한 곳에서: Windows는 `blur()` 뒤 `hide()`(숨기기만 하면 포커스를 가진 창이 없어져 원래 쓰던 창으로 돌아가지 않는다), macOS는 `app.hide()`(앞에 쓰던 앱이 다시 활성). 다시 보일 때 macOS는 `app.show()`부터. `window.spec.ts`가 포커스가 돌아가는지 본다
-- 작업 표시줄에서 숨기기(설정 `hideTaskbar`, Windows만, GENERAL의 Hide from taskbar): 창 옵션 `skipTaskbar`·바꾸면 `setSkipTaskbar`. 버튼이 없으면 최소화한 창이 화면 구석 막대로 남으므로 `minimize`에서 `hideWindow()`로 트레이에 숨긴다(다시 열면 `showWindow`가 restore)
-- 트레이 아이콘: Windows는 설정에서 고른 앱 아이콘을 16px(+1.25~2배)로 줄여 쓰고 아이콘을 바꾸면 같이 바뀐다(`makeTrayIcon`). macOS는 메뉴 막대 관례대로 흑백 템플릿 이미지
-- 터미널(대화창 아래 서랍): 메인 `terminal.ts`(node-pty, 터미널마다 셸 하나, 폴더는 `cwdOf`) ↔ 렌더러 `terminal.tsx`(xterm, 터미널마다 화면 하나를 만들어 두고 탭을 옮기면 다시 붙인다)
-  - 대화마다 터미널 탭 여러 개. 셸은 `termId`(`대화 ID#번호`)로 구분하고, 대화를 닫으면 `closeConversation`으로 그 대화의 셸을 모두 끝낸다. 탭 줄은 둘 이상일 때만. `terminalNew`(Ctrl+Alt+T)·`terminalNext/Prev`(Ctrl+Alt+J/K)·`terminalClose`(Ctrl+Alt+W, 서랍 오른쪽 ×와 같이 지금 탭만 바로 닫는다)
-  - 찾기: 터미널에서 `terminalFind`(Ctrl+F, xterm 키 처리라 터미널 포커스일 때만) → `FindBar`(@xterm/addon-search, 결과 강조 때문에 `allowProposedApi: true`)
-  - 링크: URL(@xterm/addon-web-links)과 파일 경로(`PATH_RE` 링크 제공자)는 Ctrl/Cmd+클릭만. 경로는 `pathForComposer`로 입력창 커서 자리에 `@상대경로 (L줄)`
-  - 명령 끝남: 셸 통합 없이 Enter로 시작(`onInput`) → 출력이 0.8초 잠잠하고 커서 줄이 프롬프트(`PROMPT_END`)면 끝. 10초 넘게 돌았고 그 탭을 보고 있지 않으면 탭에 표시(`done`)하고 `notifyTerminal` → 알림을 누르면 그 탭(`navigate`의 `terminal`)
-  - 키맵 `terminal`(기본 `Alt+T`): 닫힘·접힘이면 펼치고 터미널로, 펼쳐져 있으면 입력창 → 터미널, 터미널에서 누르면 접고 입력창으로. 접어도 셸은 돈다. 높이는 끌어서(localStorage)
-  - 열기·접기·펼치기·닫기 움직임(`useDrawerMotion`): 서랍 높이만 한 번 움직이고, 그동안 `.term-body` 높이를 고정해 xterm이 프레임마다 fit하지 않게 한다. 접히는 동안(`folding`)은 펼친 모습 그대로, 닫히는 동안(`leaving`)은 마지막 화면을 붙잡아 둔다. 대화를 옮겨 바뀐 것은 움직이지 않는다
-  - 터미널에 포커스가 있으면(`[data-terminal]`) App은 앱을 오가는 키(terminal·terminalClose·goHome·help·search·탭 이동·새 탭·설정·⌥A~L)만 받고 나머지(Esc·Ctrl+C·Ctrl+L …)는 셸로. 선택이 있을 때 Ctrl+C·Ctrl+Shift+C 복사, Ctrl+V·Ctrl+Shift+V 붙여넣기(macOS는 Ctrl+Shift+V·⌘V. 처리한 키는 `preventDefault`까지 해야 Chromium 붙여넣기 이벤트로 두 번 들어가지 않는다)
-  - Bash·PowerShell 도구 줄의 RUN IN TERMINAL: 명령을 입력줄에 넣기만 한다(실행은 사용자 Enter). 옆의 COPY는 명령을 클립보드로(`copy.tsx` `CopyButton`). SEND TO CLAUDE: 선택한 출력을 입력창에 코드 블록으로
-  - 대화·프로젝트 닫기, 작업 공간 버리기 전에 셸을 끝낸다 (셸이 작업 공간 폴더를 잡고 있으면 지울 수 없다). 셸은 설정 `terminalShell`(AUTO는 pwsh → PowerShell, macOS는 $SHELL), 환경 변수는 사용자 것 그대로
-  - 셸 고르기: 서랍 머리의 셸 이름(`ShellPicker`)을 누르면 이 컴퓨터에 있는 셸(`availableShells`: pwsh·PowerShell·Git Bash·cmd·WSL / zsh·bash·fish, WSL은 레지스트리 `Lxss`로 확인)이 펼쳐진다. 고르면 지금 셸을 끝내고 새로 띄우며, 다음 터미널의 기본값(`terminalShell`)으로도 저장한다
-  - Windows에서 셸을 끝낼 때는 `taskkill /T /F`로 프로세스 트리를 먼저 끝낸다. node-pty `kill()`만 하면 앱 종료 중에 셸·conhost가 남아 앱이 끝나지 않는다
-  - 패키징: node-pty는 N-API 미리 빌드 바이너리를 쓰므로 `asarUnpack`에 넣고 `npmRebuild: false` (켜 두면 Visual Studio로 소스 빌드를 시도하다 실패한다)
-- 전체화면: `F11` 고정 (메인 `before-input-event`). 키맵 동작은 없다
-- 새 탭: 일반 탭은 키맵 `newConversation`(기본 `Ctrl+T`)·탭 줄의 +, 작업 공간 탭은 `newWorktree`(기본 `Ctrl+Shift+T`)·+WT(git 저장소일 때만). `IPC.addConversation(projectId, worktree)`이고 작업 공간을 만들 수 없으면(git 아님·생성 실패) 탭을 만들지 않고 안내 글(string)을 돌려줘 사이드바 `flash`로 보인다. 예전의 설정 스위치(`worktree`)는 없앴다
-  - 탭 순서: 탭을 끌어다 놓기(Chat `tabDrag`/`tabOver`, 탭의 왼쪽·오른쪽 절반으로 자리). `IPC.moveConversation(…, beforeId)` → `store.moveConversation`. 닫혀 보고함에만 남은 대화도 배열에 있어 자리 대신 앞에 둘 대화 ID로 옮기고(null이면 맨 뒤), 렌더러는 먼저 바꿔 보인다. 순서가 바뀌면 탭이 이전 자리에서 미끄러진다
-- 질문 창(`QuickAsk.tsx`, 키맵 `quickAsk` 기본 `Ctrl+Shift+K`, 앱 안에서만): 프로젝트 없이 묻는 덮개 창. 숨은 프로젝트 `QUICK_PROJECT_ID`(`userData/quick.json`, 폴더 `userData/quick`)의 대화 하나를 이어 쓴다. `store.get()`으로는 찾지만 `list()`에는 없어 사이드바·홈·9개 상한·Alt+A~L·검색에서 빠진다
-  - 도구는 읽기·웹만(`QUICK_DISALLOWED_TOOLS`로 수정·명령·하위 에이전트를 빼고 `QUICK_ALLOWED_TOOLS`는 묻지 않음, 세션 옵션 `tools`). 도구 목록은 띄울 때 고정되므로 미리 띄운 CLI는 쓰지 않는다. 동시 실행 제한에 세지 않는다(manager `quickIds`). 처음 모델·effort는 `haiku`·`low`
-  - 열려 있는 동안 App은 `quickAsk` 말고 키를 받지 않고 창이 window 리스너로 처리한다(포커스가 창 밖으로 빠져도 먹게). `data-focus-owner`라 `requestRefocus`도 이 창만 받는다(닫을 때는 leaving이 붙은 다음 프레임에 요청): Esc는 답하는 중이면 멈춤·아니면 닫기, 클리어(`clear`) 두 번, Y/A/N, `/clear`·`/compact`. 대화창의 `Item`·`Working`·`PermissionBox`를 그대로 쓴다. 알림을 누르면(`navigate`의 projectId가 quick) 이 창을 연다
-  - `peek`·`withProbe`는 대화에서 고른 모델(`modelChoice`)로 띄운다. 빠뜨리면 기본 모델로 표시 모델을 덮어쓴다
-- 파일 찾기·읽기(`FilesOverlay.tsx`, 키맵 `files` 기본 `Ctrl+P`, `/files`, 대화창에서): 찾기 칸이 비어 있으면 대화 폴더(`cwdOf`)를 한 단계씩 둘러보고(`IPC.listDir` → files.ts `listChildren`, 폴더를 직접 읽어 .gitignore로 무시된 것·숨김 파일도, `.git`만 뺀다), 치면 전체에서 이름으로(`searchFiles(…, all)`: `@` 메뉴의 목록에 무시된 파일을 더한 것. 무시된 폴더 중 `SKIP`(node_modules·out 등)은 찾기에서 빼고 둘러보기로만. `@` 메뉴는 그대로 .gitignore를 따른다). 고른 파일은 오른쪽에 바로(`IPC.viewFile` → `main/file-view.ts`, NUL이 있으면 binary): md는 읽기 모드(`Markdown`의 `fileUrl`로 상대 경로 그림, 상대 경로 링크는 `onOpen`으로 앱 안에서 열기), html은 `<iframe sandbox="allow-scripts">`, 그림, 나머지는 `CodeView`(CodeMirror 6 읽기 전용: 보이는 줄만 그림, 언어는 `@codemirror/language-data`의 `matchFilename`으로 그때 불러옴, Ctrl+F 찾기). 문법 색은 테마마다 `--syn-*` 토큰(신호색 빨강은 쓰지 않음). 원문 칸에는 `data-keys-own`을 달고, 그 안의 키는 덮개가 목록 이동으로 가로채지 않는다
-  - 큰 파일: 20MB까지는 한 번에, 넘으면 4MB씩 줄 끝에서 잘라 `offset`·`next`로 나눠 읽고 MORE로 덧붙인다. 2MB 넘는 md·html은 읽기 모드 대신 원문만
-  - 원격 그림: CSP는 외부 그림을 계속 막는다(모델 답의 그림 주소로 대화가 새지 않게). 파일 보기의 md만 자리 표시(`md-remote`)와 LOAD REMOTE IMAGES → `IPC.fileImages`(main `fetchRemoteImages`, image/*·10MB·60개까지) → data URI(`Markdown`의 `remote`). 누르기 전에는 요청이 나가지 않는다. Tab 원문↔읽기, Enter는 폴더 들어가기·파일은 입력창에 `@경로`(`insertPath`), 빈 칸 Backspace 위 폴더, Ctrl+D/U 미리 보기 스크롤
-  - `wt-file://<폴더 키>/<상대 경로>`: CSP가 file:을 막아 html·그림은 이 주소로 읽는다. 앱 준비 전에 `registerSchemesAsPrivileged`(standard·secure), `protocol.handle`은 `viewFile`로 열어 준 폴더(sha1 키)만, 폴더 밖(`../`)은 403. CSP에 `img-src wt-file:`·`frame-src wt-file:`
-  - 목록(files.ts `listAll`, `@` 메뉴와 같이 씀)은 git이면 `git -c core.quotepath=false ls-files -z`. 빼면 git이 한글 경로를 `"ë…"`로 이스케이프해 이름이 깨지고 열리지 않는다
-  - 덮개는 `createPortal`로 body에 붙인다(대화 영역이 fixed의 기준 상자라 사이드바까지 덮지 못한다). 창 폭을 거의 다 쓴다(최대 2200px)
-  - 덮개 전체가 `data-keys-own`이고, 안을 누르면 포커스를 찾기 칸으로 돌린다(버튼에 포커스가 남으면 App이 Esc를 실행 중단으로 받는다). html 미리 보기 안을 누르면 키는 그 페이지로 간다
-- 명령 팔레트(`PaletteOverlay.tsx`, 키맵 `palette` 기본 `Ctrl+Shift+P`, 어디서든): 키맵 동작(지금 화면에서 쓸 수 있는 것, 홈 카드 이동·Y/A/N·터미널 찾기 제외)·인자 없는 입력창 명령(`SlashMenu`의 `LOCAL` 일부)·모든 프로젝트의 열린 탭·프로젝트·테마를 이름으로 찾아 실행한다. 목록은 App의 `paletteEntries`
-  - 동작은 App 키 처리에 `forced`(동작 ID)를 넘겨 단축키와 똑같이 처리한다(키를 비워 둔 동작도 실행된다). 입력창 명령은 `PanelControl.command` → `submit(…, keepDraft)`라 쓰던 글이 지워지지 않는다
-  - 고른 것은 팔레트가 닫힌 뒤(`runAfter`·`runNonce` 효과)에 실행하고, 닫거나 고를 때 찾기 칸 포커스를 먼저 놓는다(나가는 동안 쥐고 있으면 입력창이 포커스를 못 가져가고 그 뒤의 키가 팔레트로 간다). 나가는 중에 다시 열면 그리는 중에 글을 비운다
-  - 빈 칸이면 최근에 고른 것(localStorage `wt-palette-recent`, 6개)이 맨 위에 `RECENT`. 줄 오른쪽에 같은 일을 하는 단축키(`<Keys>`, 바꾼 키 그대로, 프로젝트는 ⌥글자)를 보인다. 키를 익히는 곳이라 '화면에 단축키를 적지 않는다'의 예외
-- git 화면(`GitPanel.tsx`, `ToolPanel`의 `git`, 키맵 `git` 기본 `Ctrl+G`, `/git`, 대화창 위 GIT 버튼은 git 저장소일 때만): 대화 기록 자리에 세 칸. 왼쪽은 커밋 안 한 변경(작업 공간마다)·ALL BRANCHES·LOCAL 브랜치(HEAD·다른 작업 공간에 체크아웃된 것 WT·upstream ↑↓·upstream 없으면 LOCAL ONLY)·REMOTE · 원격 이름별 원격 추적 브랜치(마지막 fetch 기준, 보기만 하고 체크아웃은 안 됨), 가운데는 고른 브랜치의 커밋 기록과 갈래 선·작성자(ref 표시는 로컬 실선·원격 점선), 오른쪽은 고른 커밋·변경의 diff(`DiffBody`, 작업 공간 CHANGES와 같은 모양. 더한 줄 초록·뺀 줄 빨강은 `--diff-add/del-fg·bg·ink` 토큰으로, 사람이 봐야 할 것에만 쓰는 신호색과 따로 둔다. 파일마다 +n −n). 쓰기는 두 가지, 모두 두 번 눌러야 한다(3초): 왼쪽에서 고른 로컬 브랜치로 CHECKOUT(키 C, 지금 브랜치·다른 작업 공간에 체크아웃된 것은 안 됨, `git switch`), 커밋 안 한 변경을 메시지 칸에 적고 COMMIT(Enter, `add -A` 뒤 commit). 대화가 실행 중이면(`busy`) 둘 다 막는다. 병합·푸시는 없다. 상단 GIT·CHANGES 버튼은 펼쳐 두면 `.tb-btn.on`(검정 반전, 빨강은 확인 대기·오류에만)
-  - 메인 `main/git-view.ts`: 대화 폴더(`cwdOf`) 기준. `gitOverview`(for-each-ref·worktree list), `gitLog`(`--date-order`, 300개씩 `skip`), `gitDiff`(커밋은 첫 부모와, 첫 커밋은 빈 트리와 / 커밋 안 한 변경은 HEAD와 + 새 파일), `gitCheckout`·`gitCommit`(실패하면 git 메시지 그대로). `core.quotepath=false`·`maxBuffer` 64MB. 다른 작업 공간의 변경은 그 저장소의 `worktree list`에 있는 폴더만
-  - 갈래 선은 렌더러 `layoutGraph`가 커밋의 부모로 그린다(`--graph` 글자 대신 SVG, 칸은 옮기지 않고 빈 칸을 다시 씀 → 더 읽어도 앞 그림이 그대로). 줄 높이 `ROW_H`와 CSS `.git-row` 높이가 같아야 선이 이어진다. 폭은 목록에서 가장 넓은 줄에 맞춘다
-  - 키: 칸은 `role="listbox"`(diff 칸은 `data-focus-stay`, focus.ts `OWN`)라 포커스가 입력창으로 끌려가지 않고, App의 키(Esc 중단·Ctrl+B 돌아가기 …)는 그대로 받는다. H/L 칸, J/K 줄(diff 칸은 스크롤), Enter 다음 칸, Ctrl+D/U 반 쪽. 저장소를 읽어 칸이 그려지면 커밋 칸에 포커스
-- 펼친 화면을 기록 옆 칸에(Chat `wide`·`.chat-body.beside`): 대화 칸(상태 패널 포함)이 `SIDE_PANEL_MIN`(1400px, ResizeObserver) 이상이면 git·CHANGES·세부 내용·명령 화면을 기록 자리 대신 기록 오른쪽 칸에 둔다(기록 1fr : 화면 1.3fr : 상태 패널). 좁으면 예전처럼 기록 자리를 대신하고, 폭이 바뀌면 그때그때 오간다. 옆 칸일 때 `jumpToTool`·`scrollBottom`은 화면을 닫지 않는다. 클래스 이름 `side`는 사이드바(`.side`)와 겹쳐 스킨 규칙이 대화 칸에 걸리므로 `beside`. 칸 폭은 스킨이 `.chat-body.open`을 다시 정하는 곳(glass·tui·zen)에도 같이 적을 것. 분할창(대화 두 개 나란히)의 첫 단계
-- 분할창(대화 두 개 나란히, 최대 둘): App `view`가 활성 창(키·포커스·팔레트·Y/A/N는 모두 여기), `beside`가 옆 창(`besideLeft`: 옆 창이 왼쪽인지, localStorage `wt-split`로 다시 켜도 되살림). 실제로 그릴지는 `besidePane`(대화창이고, 열린 대화이고, 활성 창과 다를 때). 대화창은 창 자리(left·right)를 key로 그려 활성을 옮겨도 각 창이 그대로 남고, 분할 중 `stageKey`는 `chat:split`
-  - 대화를 띄우는 길은 모두 `showChat`: 옆 창에 이미 떠 있는 대화면 두 창을 맞바꿔 그 창을 활성으로(같은 대화가 두 창에 뜨지 않음). ⌥A~L은 그 프로젝트가 옆 창에 있으면 그 창으로. 옆 창을 누르면(`onActivate`, mousedown capture) 먼저 활성으로 바뀌고 누른 것은 활성 창의 것으로 처리된다. 활성을 잃은 창은 쥔 포커스를 놓는다(남으면 새 활성 창의 Y/A/N이 그 입력창 글자로 먹는다)
-  - 키맵 `splitToggle`(Ctrl+Alt+V, 켤 때 옆 창은 바로 앞에 본 대화 → 같은 프로젝트의 다른 탭 → 다른 프로젝트에서 최근 대화, 없으면 사이드바 안내)·`paneLeft`/`paneRight`(Ctrl+Alt+H/L). 탭·사이드바 대화 줄 Shift+클릭은 옆 창에 연다(`openBeside`)
-  - 표시: 활성 창 `.pane-active`(프로젝트 글자 칸 반전), 옆 창 `.pane-idle`(글자 칸 흐리게·포스터는 외곽선 글자, 이름 흐리게, 상태 패널 접음), 옆 창에 확인 요청이면 `.pane-ask`(창 둘레 신호색)이고 활성 창에는 그 프로젝트의 NEEDS YOU 배지를 띄우지 않는다(`besideProjectId`). 옆 창의 탭은 `.tab.elsewhere`, 사이드바 `.nav/.thread.pane-other`. 두 창이 같은 폴더(작업 공간 포함, `folderOf`)면 둘 다 `SAME FOLDER`. soft는 반쪽 폭에서 모드 다섯 칸 대신 지금 모드 하나. 반쪽 폭은 `SIDE_PANEL_MIN`을 못 넘어 펼친 화면은 기록 자리를 대신한다
-  - 대화를 닫거나 프로젝트를 닫으면 분할을 푼다(보고 있던 프로젝트를 닫으면 옆 창의 대화가 남는다). `split.spec.ts`(창 크기를 1920으로 키워서 돈다)
-  - 폭: 대화 영역(`.content`, ResizeObserver)이 `SPLIT_MIN`(1120px) 이상일 때만 나눈다(`roomy`). 1280 창은 못 넘어 켜지 않고 안내하고, 분할 중에 좁아지면 활성 창만 그렸다가 넓히면 옆 창이 돌아온다(`beside`는 그대로). 두 창 사이 `.split-handle`을 끌면 왼쪽 몫 `--split`(stage style, localStorage `wt-split-ratio`)이 바뀌고 더블클릭은 반반. 끄는 동안은 style만 바꾸고 놓을 때 저장. 한 창은 `PANE_MIN`(CSS `min-width` 480px) 아래로 줄지 않는다
-  - 명령 팔레트 `SPLIT` 묶음: 열린 탭마다 `Open beside · 제목`(활성·옆 창의 대화와 좁은 창에서는 뺀다)
-- 대화창 여러 개 대비(분할창 준비): Chat 안의 요소는 문서 전체가 아니라 `screenRef`(`.screen[data-conversation-id]`)에서 찾고, App도 대화창을 `chatScreenOf(대화 ID)`로 찾는다(모핑 card·ask). Chat `active`(기본 true)가 아니면 입력창 포커스·확인 요청 때 blur·`useRefocus`에 응하지 않고 입력창 `id="composer-input"`도 달지 않는다. `panelRef`는 받은 창만 채운다(GIT 버튼은 자기 `control`). 터미널은 보이는 서랍을 `shownConversations`(Set)로 든다. 새로 `document.querySelector`로 대화창 안을 찾지 말 것
-- 대화 검색(`SearchOverlay.tsx`, 키맵 `search` 기본 `Ctrl+Shift+F`): 모든 프로젝트의 열린 대화를 세션 기록(`readHistory`, 끝 400개)에서 찾는다(`agent/search.ts`, 기록 파일 `lastModified`가 같으면 캐시). 띄어 쓴 말이 모두 들어간 내 메시지·답변·도구 호출. 고르면 그 대화를 열고 `jump`로 그 메시지까지 스크롤·강조. 무엇을 찾을지와 몇 번째로 맞았는지(`ordinal`)는 메인·렌더러가 `@shared/search`의 같은 함수로 센다
-- macOS도 지원한다 (`isMac` 분기, `src/main/index.ts`)
-  - 단축키는 macOS에서도 Ctrl 기반 그대로. Cmd로 바꾸지 말 것. 화면의 Alt 표기만 `⌥`로 바꾼다 (`ALT_LABEL`)
-  - 메뉴는 없애지 않고 앱·편집·윈도우 메뉴만 둔다. Edit 메뉴가 없으면 Cmd+C/V가 죽는다
-  - 전역 호출 키 후보에서 `Control+Space`를 뺀다. macOS 입력 소스 전환 키라 등록이 성공해도 한/영 전환을 가로챈다
-  - 트레이 아이콘은 템플릿 이미지(검정+투명), Dock 아이콘 클릭(`activate`)으로 창 다시 열기
-  - Finder로 켜면 PATH가 `/usr/bin:/bin:/usr/sbin:/sbin`뿐이라 CLI가 띄우는 MCP 서버·훅·명령이 Homebrew·nvm 명령을 못 찾는다. 시작할 때 로그인 셸(`$SHELL -ilc`)에서 PATH를 읽어 앞에 붙이고(`shell-path.ts` `whenShellPath`), CLI를 띄우는 길(index.ts의 startTask·send·command·shellOutput·approveDenied·prewarm 핸들러, `withProbe`)은 이걸 기다린다. 새로 CLI를 띄우는 길을 만들면 같이 기다릴 것. claude 실행 파일은 `executable.ts`가 설치 자리를 직접 본다. 로그인 자동 실행 판정은 `wasOpenedAtLogin`을 믿을 수 없어 loginwindow 시작 시각과 비교(`launchedAtMacLogin`)
-  - 한글 파일 이름은 NFD로 올 수 있으니 경로 비교·검색 전에 `normalize('NFC')`
-- 구독 한도(사이드바): `src/main/agent/usage.ts`가 SDK `usage_EXPERIMENTAL…`(실험적 API, 이름이 바뀔 수 있음)로 5시간·주간·모델별 주간 창을 받는다. 살아 있는 세션이 없으면 `withProbe`로 CLI만 띄움. 앱 시작·작업 완료 2.5초 뒤·5분마다 갱신, `rate_limit_event`는 해당 창에 바로 반영
-  - 모델별 주간 창(`model_scoped`, 예: FABLE WEEKLY)은 캐시에서 답한 응답에는 아예 빠져 온다. 그때는 직전 값을 그대로 둔다(`toUsage`의 `prev`, 초기화 시각이 지났으면 0%)
-  - 사용량 칸 어디를 눌러도 새로 고친다(`.usage` onClick, 받는 동안 `.loading`. zen은 새로 고침 버튼이 있는 머리줄을 숨겨서)
-  - 경고 기준은 `@shared/usage`(`limitLevel` 80·95·100, `worstLimit`은 5시간·주간 + 지금 모델 계열의 주간만). 입력창 위 `limit-warn` 줄, 100%면 Enter를 한 번 더 눌러야 보낸다(앱 명령은 제외). OS 알림은 `UsageAlerts`가 창마다 단계를 처음 넘을 때 한 번(앱을 켤 때 이미 넘었으면 95 이상만)
-- 구독 계정 오가기(`main/accounts.ts` `AccountStore`): CLI 로그인은 `<설정 폴더>/.credentials.json`(토큰) + `~/.claude.json`의 `oauthAccount`(누구인지). 두 파일을 지켜보다(3초 잠잠해진 뒤) 계정마다 `userData/accounts.json`에 safeStorage로 암호화해 보관하고, 토큰이 갱신되면 보관본도 갱신한다(갱신 토큰은 한 번 쓰면 바뀐다). `/status` ACCOUNTS·명령 팔레트 `Account · 이메일`로 고르면 두 파일을 바꿔 끼운다(`.claude.json`은 `oauthAccount`만). 새 계정은 ADD ACCOUNT(터미널 `claude auth login`). macOS 키체인이면 쓰지 않는다(`supported`)
-  - 계정이 바뀌면(앱 안·밖 어느 쪽이든) `manager.reloadAuth()`: 떠 있는 CLI는 띄울 때의 로그인을 들고 있으므로 스페어를 버리고, 세션은 `recycle()`로 프로세스만 끝낸다(다음 메시지에 resume). 턴·확인 대기·백그라운드 작업이 있으면 `staleAuth`에 두었다가 쉬게 되면. `staleAuth` 세션은 `liveQuery`에서 빼고 계정·모델 캐시·사용량(`usage`·`UsageAlerts`)을 비운다. `accounts.spec.ts`가 가짜 `CLAUDE_CONFIG_DIR`로 본다
-- 대화창 오른쪽 상태 패널(`StatusPanel`, Chat.tsx): 실행 중이거나, 백그라운드 작업(SDK `background_tasks_changed`, `ambient` 제외 → `background` 이벤트)이 있거나, 이 대화에서 Artifact 도구로 올리거나 연(`open`) 페이지(`artifactsOf`, 화면 기록에서 추출)가 있으면 펼친다. CLI 프로세스가 끝나면 백그라운드 목록을 비운다
-  - SDK로 띄운 CLI는 Artifact 도구가 기본으로 꺼져 있어(`sdk_default_off`) `subscriptionEnv`가 `CLAUDE_CODE_ARTIFACT=1`을 넣는다
-  - ARTIFACTS 줄을 누르면 대화 기록 자리에 앱 안 화면(`ToolPanel`의 `artifact`, `<webview>`)으로 펼친다. claude.ai는 `frame-ancestors 'self'`라 iframe은 안 된다. 비공개 아티팩트라 따로 저장되는 세션 `ARTIFACT_PARTITION`(`persist:claude`)에서 한 번 로그인해 둔다(이메일 코드). 메인 `artifact-view.ts`가 `will-attach-webview`로 preload·node를 빼고 이 세션·claude.ai 주소만 허용하며, claude.ai 밖 이동·새 창은 외부 브라우저로. 손님 페이지에 포커스가 있으면 앱 창에 키가 오지 않으므로 Ctrl·Alt·⌘ 키(복사·붙여넣기·찾기 등 편집 키 제외)를 `IPC.guestKey`로 넘겨 App이 같은 keydown으로 처리한다. 같은 링크를 다시 올리면(`ArtifactLink.rev`) 새로 고친다
-  - 패널의 줄(백그라운드 작업·AGENTS)을 누르면 대화 기록 자리에 세부 내용(`TaskDetail.tsx`)을 펼친다. 셸·모니터는 CLI가 쓰는 출력 파일(`<임시 폴더>/claude…/<프로젝트>/<세션 ID>/tasks/<작업 ID>.output`, `agent/task-output.ts`)을 도는 동안 1초마다 읽는다
-  - 하위 에이전트: `forwardSubagentText`로 받은 `parent_tool_use_id` 메시지를 `sub`·`sub_result` 이벤트로 보내 `ConversationState.subs`(Agent 도구 호출 ID별)에 쌓는다. `task_progress`는 `progress`. 앞에서 기다리는 에이전트는 AGENTS, 백그라운드 에이전트는 BACKGROUND에 나온다. 대화 기록의 Agent 도구를 펼치면 `SubLog`
-- 홈 하단 목록: 왼쪽 RUNNING 아래에 NO RUNNING(쉬는 대화: 열린 대화 중 작업을 끝낸 것, `collectTasks`의 `idle`), 오른쪽 REPORTS. 진행 띠(`TaskCard`)와 쉬는 줄(`IdleCard`)은 같은 layout id(대화 ID)라 작업을 시작·끝내면 위아래로 오가고, 보고서 카드는 `rep:대화 ID`라 따로 위에서 내려온다. 끝난 작업은 NO RUNNING과 REPORTS 양쪽에 나온다. 키 이동 순서는 RUNNING → NO RUNNING → REPORTS이고 쉬는 줄을 고른 값은 `IDLE_KEY`(`idle:`)를 붙여 같은 대화의 보고서와 구분한다
-  - 메인 턴이 끝나도 백그라운드 하위 에이전트(`backgroundAgents`: AGENT·WORKFLOW)가 남아 있으면 RUNNING에 둔다(`isBusy`). 진행 띠는 `.task.bg`(빈 줄무늬 막대·단계 글자 `AGENT` 맥동·`BACKGROUND · AGENT n · 하는 일`), 사이드바 점은 `dot-background`. 끝나지 않을 수 있는 셸·모니터는 올리지 않고 NO RUNNING 줄에 `BG n`만. 동시 실행 제한에는 세지 않는다(렌더러 분류만)
-- 렌더러 무게(오래 켜 두면 쌓이는 것): `applyEvent`는 `items`를 바꿀 때만 복사한다(`items()`). 기록 줄 `Item`은 `memo`이고 Chat이 늘 같은 콜백(`acts`)을, 하위 기록(`subs`·`progress`)은 에이전트 줄에만 준다. 접힌 본문(도구 입력·diff·결과·SubLog, 생각·구분선·기억)은 처음 펼칠 때 그린다(`useOpened`, opened.ts). 턴이 끝났는데 결과가 없는 도구는 `stopped`(STOPPED, 깜빡임 없음, 되살린 기록도 같다)이고 '도는 중'은 `isRunningTool`로 본다. 닫은 대화는 보고서(`task`)만 남기고 기록을 비운다. 전광판은 한 벌 폭을 ResizeObserver로만 잰다(프레임마다 `scrollWidth`를 읽으면 문서 전체 레이아웃). 기록 칸 `.transcript`는 `contain: size layout`이다: 없으면 작업 줄 시계·스트리밍 조각마다 조상 flex·grid가 기록 전체를 다시 배치해 Blink GC 할당이 기록 길이에 비례해 쌓였다(DOM 1.7만 개: 스트리밍 88→5MB/s). 크기를 내용으로 정하는 자리에 기록 칸을 두지 말 것
-  - 기록 창(Chat `held`): 기록은 끝의 `TRANSCRIPT_WINDOW`(60) 덩어리(`foldActivity`의 줄·묶음)만 그린다. 큰 대화(DOM 1.3만~1.7만)는 쓰는 동안 25초마다 100~250ms 멈췄다(v0.58.4 `/diag`, 스크립트 귀속 없음 → GC 추정). 따라가는 동안은 끝에 맞춰 `TRANSCRIPT_TRIM`(20)씩 앞을 버리고, 위로 올리면 시작을 붙잡아 두며 위 끝 한 화면 안이면 `TRANSCRIPT_STEP`씩 앞을 붙인다(보던 줄 자리는 스크롤 앵커링, 어긋났을 때만 `anchor`로 맞춤). 앞을 버려 높이가 줄어든 스크롤은 위로 올린 것으로 보지 않는다(`shrunk`). 검색·도구 목록 점프는 `revealNode`로 그 덩어리까지 넓힌 뒤 찾는다. 기록 DOM에서 그리지 않은 줄을 찾는 코드를 새로 만들면 먼저 넓힐 것. 도구 줄 번호는 앞 덩어리의 도구까지 센다(`toolsBefore`)
-- 기록·보고서: 대화창을 열 때 화면 기록이 비어 있으면 `getSessionMessages`로 되살린다(`agent/history.ts`). 끝난 작업의 보고서는 `Conversation.lastTask`에 저장하고, 보관 전 보고서가 있는 대화를 닫으면 `closedAt`으로 숨기기만 한다. 탭·목록은 `openConversations()` 기준
-- 첨부는 경로로 (첨부 버튼은 입력칸 오른쪽 끝, 홈 작업 지시창은 SEND 앞): 입력창에 파일을 끌어다 놓기·첨부 버튼(`pickFiles`)·이미지 붙여넣기(`saveImage`로 userData/attachments에 저장)를 하면 경로를 넣는다. 작업 폴더 안은 `@상대경로`. 끌어다 놓은 파일 경로는 sandbox라 preload의 `webUtils.getPathForFile`로
-- 대화창의 그림(`images.tsx`): 내 메시지 글의 그림 경로(첨부 꼴 `@상대`·따옴표·절대, `imageRefs`)는 말풍선 아래에, 답변 마크다운의 로컬 그림은 그 자리에(`Markdown`의 `loadImage` → `LocalImage`). 둘 다 `IPC.localImage` → `localImageUrl`(file-view.ts)이 그 파일의 폴더를 wt-file 주소로 열어 준다(그림 확장자만, 없으면 그리지 않음). 원격 그림은 대화창에서도 자리 표시만(CSP). 도구 결과의 그림(Read·스크린샷)은 `tool_result`에 수(`images`)만 싣고, 도구 줄을 펼치면 `IPC.toolImages`가 세션 기록에서 data URI로 읽는다(렌더러 상태에 base64를 두지 않게). 누르면 원래 크기
-- 확인 요청이 오면 입력칸에서 포커스를 빼 Y/A/N을 바로 받는다. 단 치던 글이 있거나 1.5초 안에 쳤으면 그대로 두고(`stillTyping`, 치던 글자가 승인·거절로 먹지 않게) Tab으로 빠져나와 답한다. 질문 창도 같다
-- 포커스는 늘 글 입력칸으로(`focus.ts`): 대화창은 입력창, 홈은 작업 지시창. 화면을 옮기거나(마운트), 버튼을 누르거나(`refocusAfterClick`, 루트 onClick), 패널·세부 화면·덮개(도움말·검색, `requestRefocus`)를 닫으면 돌아온다. 예외는 다른 입력칸·터미널(`[data-terminal]`)·펼친 목록(`[data-keys-own]`)·글을 긁는 중·확인 요청(Y/A/N)·홈 보고서 상세(O/E/I)가 떠 있을 때. 홈에서 카드를 키로 고르려면 Esc로 입력칸에서 나온다
-- 툴팁: 요소에는 그냥 `title`을 쓴다. `tooltip.tsx`(`useTooltips`, App 루트)가 처음 올릴 때 `data-tip`으로 옮겨 OS 풍선 대신 `.tip`으로 보여준다. 누른 요소·`aria-expanded=true`인 요소에는 띄우지 않는다
-- 펼치는 목록(모델·effort·셸): `.model-list` + `ListHead`(ModelPicker.tsx) 머리줄 + `.model-row` 한 줄 행. 누른 칸 아래(셸은 위)에 붙어서 내려오고(`drop-in`), 긴 설명은 말줄임 + title
-- 긴 알림 접기(`Divider`, Chat.tsx): 백그라운드 에이전트가 끝나면 SDK가 그 보고 전문을 `task_notification.summary`로 보내 `TASK DONE · …` 구분선에 들어간다. 본문이 140자(`DIVIDER_LINE`)를 넘거나 여러 줄이면 머리(`TASK DONE`)와 첫 줄만 한 줄로 보이고, 펼치면 본문을 Markdown 글로. 메인 답은 접지 않는다
-- 답변은 `Markdown.tsx`(react-markdown, 원시 HTML 비허용). 코드 블록(`CodeBlock`)은 올리면 오른쪽 위에 COPY. 링크는 메인이 외부 브라우저로만 연다 (`setWindowOpenHandler`, `will-navigate` 차단)
-- 알림(`main/notify.ts`): 확인 요청·작업 끝남·터미널 명령 끝남·한도 경고(설정 `notify`의 approval·done·terminal·usage). 누르면 `IPC.navigate`로 그 대화로. 배지는 렌더러가 `setBadge`로 보낸다
-- 대기열(OPEN-003): `AgentManager.send`가 `maxConcurrent`를 넘으면 `queued`로 두고, 상태가 끝나면 `drain()`. 확인 대기도 자리를 차지한다
-  - 한도 보류(OPEN-006): 사용량이 바뀔 때마다 메인이 `manager.setLimit`. 5시간·주간 창이 100%이고 서버가 허용이라고 하지 않았으면(`limitAllowed`, 추가 사용량) 새 작업을 초기화 시각+5초까지 `atCapacity`로 잡아 두고 그때 `drain()`. `queue` 이벤트의 `until`로 작업 줄에 `LIMIT · 09:00 재개`. 입력창은 이때 Enter 두 번 확인을 건너뛴다
-  - 토큰 예산(설정 `budgetWhenHot`): 한도 80/95%면 새로 띄우는 세션에 `taskBudget`(`BUDGET_BY_LEVEL`, 알파 API). 띄울 때만 줄 수 있어 이때는 미리 띄운 CLI를 쓰지 않는다. `budget` 이벤트 → 구분선
-- 자리 비움(AWAY, OPEN-004, 설정 `away`·키맵 `away` 기본 `Ctrl+Shift+A`·사이드바 AWAY): `canUseTool`·`onElicitation`·`onUserDialog`가 묻지 않고 거절하고 `away_denied` 이벤트 → `TaskInfo.denied`(보고서에 저장). 켜는 순간 기다리던 요청도 `applyAway`로 거절. 질문 창은 제외. 보고서·대화창의 APPROVE ALL · CONTINUE → `approveDenied`: 같은 도구·입력(`callKey`)을 한 번씩 묻지 않고 허용하도록 등록하고 이어서 하라는 메시지를 보낸다
-- SDK가 주는 부가 정보 (`baseOptions`): `promptSuggestions`(설정, `prompt_suggestion` → `ConversationState.suggestion` → 입력창이 비었을 때 placeholder로 흐리게, Tab으로 받음) · `agentProgressSummaries`(하위 에이전트 한 줄 요약 → `task_progress.summary`) · `tool_use_summary`(→ `summary` 항목, 줄로 그리지 않고 그 활동 묶음의 이름으로 쓴다) · `memory_recall`(→ 접힌 `MEMORY` 항목)
-- 활동 묶음(`foldActivity`(state.ts) → `ToolGroup`(Chat.tsx)): 답변 글 사이에 이어진 도구·훅·생각·기억을 그릴 때 한 줄 묶음으로 접는다(내 메시지·답변·안내·구분선이 묶음을 끊는다). 남는 줄이 하나면 묶지 않고 그 줄 그대로. 이름은 CLI 요약이 오면 그 글, 없으면 `activityLabel`(`READ 3 · GREP 2`)
-  - 도구에 딸린 훅(`TOOL_HOOKS`: PreToolUse·PostToolUse·PermissionRequest …)은 앞 도구 줄 안으로(`ActivityRow.hooks` → `Item` `hooks`, 줄에는 ` · HOOK n`, 오류면 신호색 `HOOK ERROR n`, 펼치면 HOOKS 출력). 나머지 훅(SessionStart·Stop …)은 따로 한 줄. 훅 배열은 `hookCache`로 같은 내용이면 앞 배열을 줘 memo를 지킨다
-  - 도는 묶음(`live`: 기록의 마지막 묶음이고 `busy`)은 펼쳐 두고 끝 3줄(`ACTIVITY_TAIL`)만, 앞은 `+n EARLIER`. 도는 줄·오류 줄은 앞에 있어도 보인다(`rowKeep`, CSS `.tgroup.trim`의 nth-last-child와 같은 기준). 앞 줄은 빼지 않고 CSS로만 숨겨 검색·도구 목록 점프가 찾고 `revealInGroup`(data-reveal)으로 푼다
-  - 다음 글이 오거나 작업이 끝나면 접힌다. 오류가 있으면 펼친 채로. 사람이 직접 펼치거나 접으면 그대로 둔다(`touched`). 접힌 묶음은 낮고 흐리게. 키맵 `expandActivity`(기본 `Ctrl+Shift+D`)는 모두 펼치기 ↔ 평소대로
-  - 상태는 평평하게 두므로 검색 점프는 순번이 아니라 `data-idx`. 묶음의 키는 첫 줄의 자리라 묶음이 자라도 그대로다(줄 하나에서 둘로 넘어갈 때만 다시 그린다. 그때 펼쳐 둔 도구·훅·생각·기억 줄은 `useOpened(key)`(opened.ts)가 기억해 둔 펼침 상태로 되살린다)
-- 목표(`/goal 조건`, CLI 명령): `command` IPC → 세션 `command()`가 작업으로 치지 않고 보낸다(`quietCommand`). 모델 턴이 열리면(`message_start`·답) `promoteCommand`로 작업으로 올린다. 상태는 SDK 메시지 유니온 밖의 `active_goal` → `goal` 이벤트 → 상단 `GOAL · n` 배지·홈 카드, 못 미침·달성은 구분선
-- 태그(`/tag 이름`, `/tag clear`): `Conversation.tag` + SDK `tagSession`. 홈 TAGS 줄로 거른다(App이 거른 목록으로 키 이동, 배지·전광판은 전체)
-- 작업 공간(OPEN-002, `main/worktree.ts`): 작업 공간 탭(`newWorktree`·+WT)만 git worktree. 브랜치는 처음 `worktree-<대화 앞 8자>`(Claude Code와 같은 꼴)이고, CLI 제목·직접 붙인 이름이 생기면 `worktree-<제목>`으로 바꾼다(manager `renameBranch` → `renameWorktreeBranch`, 겹치면 대화 앞 4자). 위치는 설정 `worktreeDir`(기본 `.claude/worktrees`, Claude Code 관례): 상대 경로면 **저장소 맨 위** 기준 `<폴더>/<id>`, 절대 경로면 `<폴더>/<저장소>-<id>`. 저장소 안이면 `.git/info/exclude`에 적어 git이 새 파일로 보지 않게 한다(`ignoreInRepo`, .gitignore는 안 건드림)
-  - 저장소 안에 둬도 CLI는 위쪽 본 저장소의 CLAUDE.md·rules를 읽지 않고 `CLAUDE.local.md`만 이어 읽는다(2.1.322, `getContextUsage().memoryFiles`로 확인). 저장소 옆으로 옮기면 `CLAUDE.local.md`를 잃으므로 기본 위치를 바꾸지 말 것
-  - `Conversation.worktree`는 `WorktreeRef`(`path` 대화 폴더·`root` worktree 맨 위·`branch`). 프로젝트가 저장소의 하위 폴더면 worktree는 저장소 전체라 `path`는 그 안의 같은 하위 폴더. git 작업(상태·diff·합치기·지우기)은 `worktreeRoot()`, 세션·기록·peek의 폴더는 `cwdOf()`. 예전 기록은 `root`가 없고 `path`가 맨 위
-  - 만들 때 저장소 맨 위 `.worktreeinclude`(.gitignore 꼴)에 맞고 git이 무시하는 파일(.env 등)을 복사한다(`copyIncluded`, Claude Code와 같은 규칙, 5000개까지) → 대화에 안내 한 줄. 설정 `worktreeSetup`(SETTINGS GENERAL의 Worktree setup command)이 있으면 렌더러가 새 탭의 터미널에서 실행한다(`execInTerminal`)
-  - 폴더가 없어진 기록(밖에서 지움 등): 세션을 띄울 때(`getOrCreate`) `ensureWorktreeSync`가 같은 자리에 되살린다(브랜치가 남아 있으면 그것, 없으면 HEAD에서 같은 이름). 같은 자리라야 세션을 이어 연다. 대화에 warn 안내
-  - CHANGES(`WorktreePanel`): UPDATE · n(프로젝트의 지금 브랜치에서 아직 안 들어온 커밋을 작업 공간에 병합, `updateWorktree`) · MERGE(`--no-ff`) · SQUASH(커밋 하나로 합친 뒤 작업 공간 브랜치를 대상에 `reset --hard`해 다 들어간 브랜치로 만든다) · DISCARD. 커밋 안 한 변경은 셋 모두 먼저 대화 제목으로 커밋한다. 사용자 git 설정 `merge.ff`(false·only)에 흔들리지 않게 squash·update는 `-c merge.ff=true`
-    - UPDATE 충돌은 되돌리지 않고 작업 공간에 남긴 채 그 대화에 충돌 풀기 메시지(`resolvePrompt`)를 보통 메시지로 보낸다(화면은 닫고 기록에서 푸는 것을 본다). 병합 중이면(`merging`·`conflicts`) 신호색 CONFLICT 줄에 ASK CLAUDE·ABORT, 합치기는 막는다. MERGE·SQUASH가 프로젝트 쪽에서 충돌하면 프로젝트 폴더를 되돌리고(squash는 `reset --merge`) UPDATE를 먼저 하라고 안내한다
-    - 합치기에 성공하면 메시지 줄에 CLOSE TAB(닫으면 다 들어간 작업 공간·브랜치가 정리된다)
-  - 시작점 고르기(`WorktreePicker`, +WT 옆 ▾, git 저장소일 때만): NEW FROM(로컬·원격 추적 브랜치에서 새 브랜치, `WorktreeStart.base`) · OPEN BRANCH(어디에도 체크아웃 안 된 로컬 브랜치 그대로, `branch`) · WORKTREES(탭에 안 열린 worktree, `existing` → `adoptWorktree` + 그 폴더의 마지막 세션 `latestSession`을 이어 연다, 이미 열린 탭이면 그 탭). 목록은 `gitOverview`. 탭 줄이 가로 스크롤 영역이라 목록은 body에 portal로 붙여 버튼 아래 고정 위치. 준비 명령(`worktreeSetup`)은 새로 만들 때만
-  - `WorktreeRef.adopted`: 이미 있던 브랜치·이 앱이 만들지 않은(`worktree-`가 아닌) worktree. 브랜치 이름을 탭 제목으로 바꾸지 않고 닫아도 폴더·브랜치를 지우지 않는다(DISCARD만)
-  - PUSH & PR(CHANGES, 두 번 눌러야 함): 커밋 안 한 변경을 커밋 → `git push -u <대상 브랜치의 원격·없으면 origin> <브랜치>` → `gh pr create --base <원격의 대상 브랜치> --head <브랜치> --title <대화 제목> --body <커밋 목록>`(`pushWorktree`, macOS PATH 때문에 `shellPath`를 기다림). gh가 없거나 실패하면 올린 것까지만 하고 메시지 그대로, 이미 PR이 있으면 그 주소. 주소는 OPEN PR(외부 브라우저)
-  - 정리: 대화를 닫을 때·프로젝트를 닫을 때·닫아 둔 대화의 보고서를 보관해 대화가 지워질 때(`saveTask`) `removeWorktreeIfClean` — 커밋 안 한 변경이 없으면 폴더를 지우고, 브랜치는 `git branch -d`(합친 것만)로. 닫기 확인 중에 `worktreeState`가 변경·합치지 않은 커밋을 찾으면 × 자리가 `UNMERGED?`이고 사이드바에 안내(닫아도 남는다)
-- 앱 아이콘: 원본 `build/icons/*.svg` → `npm run icons`(Electron 오프스크린 렌더, Archivo 글꼴)로 `resources/icons/*.png`와 `build/icons/preview.png`. 기본·설치 파일 아이콘은 `prompt`. 설정에서 고르면 메인이 Dock(macOS)·창 아이콘을 바로 바꾼다. 패키징한 앱은 `extraResources`의 `Resources/icons`
-- 패키징: electron-builder(`package.json`의 `build`). CLI는 전역으로 설치한 `claude`(`~/.local/bin` 등 설치 자리 → PATH, Windows는 .exe만)를 `claudeExecutable()`로 찾아 `pathToClaudeCodeExecutable`로 넘긴다. 없으면 패키징한 앱은 `asarUnpack`으로 풀어 둔 SDK의 OS별 CLI 바이너리, 개발 실행은 SDK 기본. 로그인 명령(`loginCommand`)도 같은 바이너리. 떠 있는 CLI는 띄울 때의 바이너리로 계속 돌므로(쉬는 세션은 끝없이, Windows는 실행 파일도 잡고 있음) `watchClaudeExecutable`이 전역 claude를 5초마다 보다가 바뀌면 `manager.reloadCli()`: 계정이 바뀔 때와 같이 스페어를 버리고 쉬는 세션부터 `recycle()`, 모델·명령 목록 캐시를 비운다. 렌더러에서만 쓰는 패키지는 devDependencies에 둘 것 (번들에 들어가므로)
-- 자동 업데이트(`src/main/updater.ts`): 공개 저장소의 GitHub 릴리즈를 본다. 패키징한 앱은 시작 15초 뒤·4시간마다 확인, 설정 UPDATE의 CHECK로 바로 확인. 새 버전이 있으면 사이드바 SETTINGS 위에 UPDATE 줄
-  - Windows 설치판(NSIS, 실행 파일 옆에 `Uninstall WHENTERMINAL.exe`가 있으면): `electron-updater`가 `latest.yml`을 읽어 백그라운드로 받고, RESTART로 조용히 설치 후 재실행(안 누르면 종료할 때 설치). `quitAndInstall`은 창부터 닫으므로 그 전에 `quitting`을 세운다
-  - Windows zip·macOS: 스스로 바꿀 수 없어 릴리즈 API로 새 버전만 알아채고 릴리즈 페이지를 연다 (macOS는 임시 서명이라 Squirrel.Mac 서명 검증에서 막힌다)
-- 업데이트 확인은 `allowPrerelease = true`로 릴리즈 피드의 맨 위 버전만 본다(`/releases/latest` 페이지가 504로 막혀서). **사전 릴리즈를 내면 그게 바로 업데이트로 잡힌다** — 사전 릴리즈를 쓰려면 이 설정부터 바꿀 것
-- 릴리즈 내기: `package.json` 버전을 올리고 Windows에서 `npm run dist:win`(NSIS 설치판은 Windows에서만 만든다), macOS에서 `npm run dist:mac`. `gh release create vX.Y.Z`로 정식 릴리즈(초안·사전 릴리즈는 앱이 못 본다)를 만들고 올린다
-  - 자동 업데이트에 꼭 필요: `release/WHENTERMINAL-Setup-X.Y.Z.exe`, `.exe.blockmap`, `latest.yml`. 설치 파일 이름은 `latest.yml`과 맞도록 대시로 고정해 두었다(`nsis.artifactName`). 이름을 바꿔 올리면 업데이트가 404로 실패한다
-  - 그 밖에 zip(Windows·macOS)과 dmg. `dist` 스크립트는 `--publish never`라 빌드만 하고 올리지 않는다
-- 설정(`SettingsScreen.tsx`, `Ctrl+,` / macOS 메뉴 ⌘,): `userData/settings.json` (`src/main/settings.ts`). 첫 화면 전에 preload가 동기로 읽어(`initialSettings`) 테마 깜빡임이 없다
-  - 탭 두 개: GENERAL(테마·아이콘·실행·업데이트·알림)과 SHORTCUTS(키맵). 마지막에 본 탭은 localStorage `wt-settings-tab`. 키맵 `nextConversation`/`prevConversation`(기본 Ctrl+Tab)으로도 넘기고(키를 기록하는 중에는 아님), 탭 줄에서 좌우 화살표. 도움말 ANYWHERE에 `Settings: switch tab`
-  - 글꼴(FONT): 질문 `questionFont`(DISPLAY=`--kr`·PRETENDARD·SERIF·CASCADIA CODE NF, `.msg.user`)·답변 `answerFont`(SERIF 포함, `.msg.assistant`, 답변 안 제목은 그대로 `--kr`)·화면 `textFont`(메뉴·입력창)·코드 `codeFont`(GEIST MONO·CASCADIA CODE NF, 코드 블록·파일 보기·터미널). 칸마다 기본은 `skin`(SKIN: 지금 스킨이 정한 글꼴, poster는 질문 DISPLAY·답변/화면 PRETENDARD·코드 GEIST MONO)이고, 다른 것을 고르면 `FONTS`(keymap.ts)의 값을 `applyFonts`가 `:root` style의 `--question-font`·`--answer-font`·`--font`·`--mono`로 덮는다(스킨과 상관없이 그 글꼴. 질문 굵기 `--question-weight`는 SKIN이면 스킨 값, DISPLAY·SERIF 400, 나머지 700). 스킨 없던 예전 설정의 옛 기본값(display·pretendard·geist)은 `sanitize`가 skin으로 옮긴다. Cascadia Code NF·D2Coding NF(Nerd Fonts의 D2KodingLigature, 한글 포함·보통/굵게)는 `assets/fonts`에 woff2로 번들(OFL, 깔려 있으면 `local()` 먼저). D2CODING NF는 네 칸 모두에 있다. SERIF는 Noto Serif KR(@fontsource, 400·700, 한글 unicode-range 조각이라 쓰인 조각만 불러옴)이고 zen 스킨의 질문 기본 글꼴이다. HANDWRITING은 Gaegu(@fontsource/gaegu, OFL, 400·700)로 질문·답변 칸에 있고 sketch 스킨의 질문·제목 기본 글꼴이다. 손글씨는 작고 가늘어 보여 `applyFonts`가 `:root[data-question-font]`·`[data-answer-font]`를 달고 styles.css가 `hand`일 때 답변 글자를 키운다. 터미널은 `applyFont`로 글꼴을 받은 뒤 다시 재고 fit한다
-  - 스킨(SKIN)과 테마(THEME) 두 축: 스킨은 모양(선·모서리·그림자·글꼴·배치), 테마는 색. `SKINS`·`THEMES`(keymap.ts)이고 테마마다 속한 스킨이 있어(`skin`) 설정·명령 팔레트는 지금 스킨의 테마만 보인다. `Settings.skin`·`theme`·`skinThemes`(스킨마다 마지막 테마, 돌아오면 그것으로, 없으면 스킨의 첫 테마 `themeForSkin`). 테마가 스킨에 맞는지는 메인 `sanitize`가 맞춘다(스킨 없던 예전 설정은 poster)
-  - 적용: `applyTheme(skin, theme)`가 `:root[data-skin]`·`[data-theme]`(기본 poster는 속성 없음). 스킨 CSS는 `src/renderer/src/skins/<스킨>.css`(main.tsx가 styles.css 다음에 import): 모양 규칙은 모두 `:root[data-skin='x']` 아래, 그 스킨 테마의 색 토큰 블록도 같은 파일. poster 테마들(포스터·종이·세이지·먹·밤)은 styles.css. 큰 글자 굵기는 `--disp-w`·`--kr-w` 토큰(font 줄임 속성이 굵기를 되돌리므로)
-  - 스킨만 쓰는 마크업은 styles.css에서 기본 숨김(`.nav-ico` 사이드바 아이콘·`.nav-switch` AWAY 스위치·`.effort-bars` effort 막대·`.permission-kind` 승인창 머리 라벨·`.tb-nopanel` 상태 패널 없는 스킨의 TOOLS·ARTIFACT 버튼, `.tb-running` 그 스킨의 모델 줄 아래 AGENTS·BG 줄·`.ctx-ring` 원형 컨텍스트 게이지(채운 정도는 `.ctx`의 `--pct`, soft)·`.send-btn` 입력창 보내기 버튼(Enter와 같은 `submit`, soft)·`.mode-seg` 권한 모드 다섯 칸 세그먼트(바로 `setMode`, soft는 `.meta-mode`를 숨긴다)·`.permission-input-toggle` 승인창 도구 입력 펼치기(zen은 `pre.folded`를 숨겨 접어 둔다)·`.cmd-bar` 창 위 가운데 명령 센터(누르면 명령 팔레트, ide). 도구·묶음·훅 상태 글자(`.tool-st`)에는 `data-state`(run·done·error·stopped)가 있어 스킨이 기호로 바꿀 수 있다(soft는 done을 초록 체크 mask, 글자는 font-size 0으로 남김))이거나 배치에 끼어들지 않게 `display: contents`(`.nav-marks` 프로젝트 줄 표시 묶음·`.sp-task` 상태 패널 작업 묶음). 승인창의 주 버튼은 `.permission-actions .primary`
-  - 스킨별 라벨 표기: poster·tui·glass는 대문자, soft는 Apple HIG를 따라 Title Case(CSS `lowercase` + `::first-letter` 대문자 — 플렉스 컨테이너에서는 첫 글자 규칙이 먹지 않아 block/inline-block으로, 흐름 안의 `::before` 글자가 있으면 그게 첫 글자가 되므로 absolute로), zen은 소문자, ide·sketch는 문장 첫 글자만 대문자(이름·글꼴 이름이 들어가는 칸은 그대로). zen은 강조색 없이 먹색·회색·굵기로만 나누고 색은 신호색 점과 diff에만
-  - glass 창 바탕 아크릴(설정 `acrylic`, GENERAL THEME 아래 See-through window, glass이고 Windows 11 22H2 이상일 때만 보임): 메인 `applyBackdrop`이 창 `setBackgroundMaterial('acrylic')`·투명 바탕색, 아크릴 색조가 창 테마를 따르므로 `nativeTheme.themeSource`를 테마의 `dark`에 맞춘다(아니면 'system'). 렌더러는 `appInfo.acrylic`(지원 여부)과 설정으로 `:root[data-backdrop='acrylic']` → glass.css가 바탕을 칠하지 않고 판에만 색을 얹고 판의 backdrop-filter를 끈다. 판만 아크릴·사이 투명은 안 된다(아크릴은 창 전체, `setShape`로 잘라도 사이가 아크릴로 칠해짐. 투명 창은 크기 조절 불가)
-  - 새 색을 쓸 때는 직접 색 대신 역할 토큰(`--sel-bg/fg`, `--on-signal`, `--code-bg/fg`, `--line`, `--shadow`)을 쓸 것. 새 화면·요소를 만들면 스킨 여섯 개(soft·tui·zen·glass·ide·sketch)에서도 볼 것
-  - 단축키: 동작 목록·기본값은 `src/shared/keymap.ts`(`ACTIONS`), 판정은 `matches()`(keys.ts). App의 키 처리와 화면의 키 표시는 모두 `useKeymap()`을 거친다. 새 단축키는 ACTIONS에 추가하고 하드코딩하지 말 것
-  - 고정 키(바꿀 수 없음): Esc, ⌥A~L·Ctrl+1~9 프로젝트 이동, 선택 없을 때 Ctrl+C, 방향키. 대화창·전역 범위 키는 Ctrl/Alt/Meta가 있어야 한다 (입력 중 오작동 방지)
-  - 전역 호출 키(`summon`)는 메인이 다시 등록한다. 실패하면 이전 키를 되살리고 저장하지 않는다
-- 단축키 안내는 도움말(`HelpOverlay.tsx`, `help` 기본 `Ctrl+/`, 사이드바 HELP 줄)과 설정의 키맵에만 모은다. 범위별 묶음(지금 화면이 맨 앞)·고정 키·입력창 명령. 새 동작을 ACTIONS에 넣으면 `GROUPS`에도 넣을 것. 열려 있는 동안 App은 Esc(닫기) 말고 키를 받지 않는다
-  - 안쪽 구분선(단 사이·묶음 아래·줄 사이)은 두지 않고 여백으로 나눈다
-  - 배치: 가독성 우선. 화면을 다 채우고(시트 높이 100%) 묶음 사이·줄 사이에 여유를 두며, 묶음은 단 경계에서 쪼개지 않는다(`break-inside: avoid`). 단 상자(`.help-grid`)에 높이를 주면 넘친 묶음이 오른쪽으로 단을 더 만들므로 높이는 내용대로 두고 시트가 스크롤한다(머리줄은 sticky). 1920×1080 이상은 스크롤 없이 다 보이고, 1280×820은 시트 안에서 스크롤. 대화창이면 CHAT 다음에 입력창 키 묶음 INPUT(Enter·Tab·↑↓·/·@·!)이 온다. `help.spec.ts`가 가로 넘침 없음·1920에서 스크롤 없음을 본다
-  - 화면 안의 버튼·라벨·메뉴 머리줄·전광판·확인 문구·툴팁(`title`)에는 단축키를 적지 않는다(명령 팔레트의 줄은 예외). 프로젝트의 홈 열 글자(A S D…)는 프로젝트 표시라 그대로 둔다
-- 단축키 표시(도움말·설정)는 `<Keys keys="ctrl shift L" />`(`KeyHint.tsx`)를 쓴다. macOS는 수정·특수 키를 아이콘으로, Windows는 글자와 +로(`Ctrl+Shift+L`) 표시한다. 파일 이름이 `keys.ts`와 대소문자만 다르면 macOS에서 충돌하므로 `KeyHint`
-- `!명령`(Chat.tsx `submit`): 아래 터미널의 지금 셸에서 바로 실행(`execInTerminal`, xterm `term.input`으로 실제 키 입력과 같은 길이라 끝남 감지가 그대로)하고, 프롬프트로 돌아오면 명령 줄 다음부터의 출력(끝 400줄·32KB)을 `IPC.shellOutput` → manager `shellOutput`으로 보낸다. CLI의 bash 모드 꼴(`<bash-input>`·`<bash-stdout>`, `shellMessage`)을 보통 메시지로 보내 모델이 바로 이어 답한다(대기열·한도 보류·한도 두 번 확인도 보통 메시지와 같다). 화면 글은 `display`(`! 명령`): 바로 보내면 말풍선 없이 작업만 시작하고(`task_start`, 출력 항목이 이미 있다), 실행 중·대기 중이면 `! 명령` 대기 말풍선(EDIT은 `! 명령`을 입력창으로). 화면·되살린 기록(`shellNote`)에는 `! 명령` 출력 항목(`notice` mono). 서랍은 펼치되 포커스는 입력창에. 빈 `!`는 터미널 열기. 질문 창은 터미널이 없어 제외
-- 슬래시 명령 후보: 입력창에 `/`를 치면 `SlashMenu`. 목록은 살아 있는 세션의 `supportedCommands()`, 없으면 메시지 없이 CLI만 띄워 받아 프로젝트 폴더별로 5분 캐시 (`src/main/agent/commands.ts`). 앱이 직접 처리하는 명령은 `SlashMenu.tsx`의 `LOCAL`과 `Chat.tsx`의 `submit`에 같이 적는다
-  - 명령 화면(`panels.tsx`, `ToolPanel`): `/rewind` `/resume` `/mcp` `/agents` `/permissions`(=`/hooks`) `/memory` `/status`(=`/login`)는 대화 기록 자리에 펼친다. 상태 패널의 TOOLS 수·홈 보고서의 TOOLS SHOW를 누르면 `tools`(이번 작업의 도구 호출 목록, 행을 누르면 `jumpToTool`로 기록의 그 호출을 펼친다. 홈에서는 `App.openChat(…, panel)` → Chat `openPanel`) (CHANGES·TaskDetail과 같은 자리, `Chat`의 `tool` 상태). `/fork [이름]` `/export` `/add-dir [폴더]`는 바로 실행
-  - `/diag`: 패키징한 앱은 개발자 도구가 없어 메모리 원인을 볼 수 없으므로 진단 파일을 남긴다. 렌더러가 대화마다 기록 줄·글자 수·하위 기록·터미널 버퍼와 `rendererMemory`(preload의 Blink·V8·프로세스 메모리)를 모아 `IPC.diagnose` → 메인이 `webContents.debugger`(CDP `Performance.getMetrics`·`Memory.getDOMCounters`, GC 전후)·`app.getAppMetrics`와 함께 `userData/diag/<시각>/report.json`, `takeHeapSnapshot`으로 `renderer.heapsnapshot`. 힙 스냅샷 밖(PartitionAlloc·Skia·글꼴 캐시·cc 등)은 `contentTracing`의 memory-infra 덤프 한 번(`main/memory-dump.ts`)으로 원본 `memory.trace.json`(chrome://tracing)과 프로세스별 할당자 요약 `report.memoryInfra`. 창을 다시 열 때 렉은 `report.renderer.showLag`(`show-lag.ts`: 다시 보일 때마다 3초 동안 프레임 간격·긴 작업·긴 애니메이션 프레임(LoAF, 잡은 스크립트) 최근 20번, 평소 100ms 넘는 프레임 50개)과 메인의 `report.windowEvents`(showWindow·hideWindow 요청과 창 이벤트 시각)를 맞춰 본다. 우클릭 한 번이면 Chromium `ContextMenuController`가 누른 노드를 다음 우클릭까지 쥐고 있어 예전 대화 화면 한 벌이 detached DOM으로 보일 수 있다(쌓이지 않음)
-  - 되감기(`/rewind`, 키맵 `rewind`, 사용자 메시지에 올리면 REWIND): 세션 옵션 `enableFileCheckpointing`과 보낼 때 붙인 `uuid`(MessageQueue.push)가 기준점. CODE는 `rewindFiles`, CHAT은 그 메시지 앞까지 `forkSession(upToMessageId)`로 포크해 세션을 바꿔 끼운다(`switchSession` → `replace` 이벤트). 되감은 메시지 글은 입력창으로 돌려준다
-  - `/resume`: `listSessions({dir})`로 이 폴더(작업 공간 포함)의 세션. 세션은 돌던 폴더에서 열어야 이어지므로, 그 폴더가 이 저장소의 다른 worktree면(`sessionWorktree`) 그 작업 공간 탭으로 연다(목록에 `WT`, 폴더가 없어졌으면 세션의 브랜치로 기록해 띄울 때 되살림). 같은 폴더의 빈 대화면 거기에 붙이고 아니면 새 탭(`attachSession`). `/fork`: `forkSession`으로 복제한 세션을 새 탭에. `/refresh`: 대화의 CLI를 `recycle()`로 내리고(턴·확인 대기·백그라운드 작업·대기열 메시지가 있으면 거절) 기록을 세션 파일에서 다시 읽어 `replace`, 다음 메시지가 같은 세션으로 다시 띄운다
-  - 프로젝트로 돌아올 때(⌥A~L·사이드바) 여는 탭은 `returnConversation`: 승인 대기·오류인 탭이 있으면 그것, 아니면 그 프로젝트에서 마지막으로 본 탭(App `lastByProject`). 우선순위만 보면 이어 연(유휴) 탭보다 끝난 탭이 먼저 열렸다
-  - `/permissions`: 규칙·추가 폴더·훅은 `resolveSettings`로 읽고, 규칙 추가·삭제는 CLI와 같은 설정 파일에 직접 쓴다(`agent/config.ts`, 다음 세션부터). `/add-dir`은 `Conversation.additionalDirectories` → 세션 옵션 `additionalDirectories`, 살아 있으면 `applyFlagSettings({ permissions: { additionalDirectories } })`
-  - `/mcp`: `mcpServerStatus`·`reconnectMcpServer`·`toggleMcpServer`. NEEDS AUTH 서버의 LOGIN은 숨은 API `mcpAuthenticate`(sdk.mjs의 Query에만 있음, manager `mcpAuth`): CLI가 로그인 주소를 주고 localhost에서 돌아오는 주소를 직접 받아 토큰을 저장·연결하므로, 이 대화의 CLI를 띄운 채(`ensureQuery`) 메인이 주소를 브라우저로 열고 화면은 상태가 바뀔 때까지 2초마다 읽는다(3분). 돌아오지 못하면 주소창의 콜백 주소를 붙여 넣어 `mcpSubmitOAuthCallbackUrl`. claude.ai 커넥터(`callbackExpected: false`)는 claude.ai에서 마치고 앱으로 돌아오면(focus) 다시 연결. 앱에서 안 되면 터미널에 CLI를 띄우라는 안내도 남겨 둔다. `/status`·`/login`: `accountInfo()`, 로그인은 터미널 입력줄에 `claude auth login`(번들 바이너리 경로, `executable.ts`의 `loginCommand`)
-- 승인창(`PermissionBox`)의 특수 도구: `AskUserQuestion`은 `QuestionBox`(선택지·직접 적기·숫자 키, 답은 `respondPermission`의 `extra.answers` → SDK `updatedInput: { questions, answers }`), `ExitPlanMode`는 `PlanBox`(YES · AUTO EDITS / YES · ASK EACH / KEEP PLANNING, 고른 모드는 `extra.planMode` → CLI가 플랜 모드를 빠져나온 status 뒤에 `setPermissionMode`). 둘은 Y/A/N 한 키로 답할 수 없다
-  - 도구가 아닌 물음도 같은 승인창으로 온다 (`session.ts`의 `Pending` kind, 요청의 `toolName`은 `ELICITATION_TOOL`/`REFUSAL_TOOL`): MCP 서버의 입력 요청(SDK `onElicitation`)은 `ElicitationBox`(form이면 `requestedSchema`대로 폼 → `extra.elicitation { action, content }`, url이면 OPEN IN BROWSER 뒤 DONE), 모델이 답을 거절했을 때 CLI 대화 상자(`onUserDialog`, `supportedDialogKinds: ['refusal_fallback_prompt']`)는 `RefusalBox`(RETRY WITH 모델 / EDIT PROMPT / CANCEL → `extra.dialog`, EDIT PROMPT는 지시를 입력창으로 돌려줌). 모르는 `dialogKind`는 `cancelled`로 답한다. 한 키로 답할 수 없는 요청인지는 `needsChoice()` 한 곳에서
-- CLI가 화면에만 보이는 것들도 받는다: `local_command_output`(/context 등 출력, `notice` mono) · `informational`(notice 이상) · `notification` · `api_retry`(`retry` → 작업 줄 `RETRY n/m`) · `permission_denied`(자동 모드 거절) · `tool_progress`(도구 줄 `RUNNING 12s`) · `auth_status`. 생각은 `thinking`/`thinking_delta` 이벤트 → 접힌 `Thinking` 항목
-  - 설정의 훅(PreToolUse·PostToolUse·Stop …)이 도는 것도 보인다 (`includeHookEvents`, `hook_started/progress/response` → `hook` 이벤트 → 대화 기록의 `hook` 항목. 도구에 딸린 훅은 그 도구 줄 안 표시로, 나머지는 `HOOK 이벤트 · 이름 · RUNNING/OK/ERROR` 줄, 펼치면 출력). 기록 파일에는 남지 않아 되살린 대화에는 없다
-- 도구 결과는 앞 4000자만 보내고(`truncated`), 펼쳐서 SHOW ALL을 누르면 `toolResult`가 세션 기록에서 전문을 읽는다
-- 실행 중에 보낸 메시지: 기본은 지금 턴에 끼워 넣는다(Claude Code처럼). 세션 `send`가 uuid를 붙여 바로 CLI에 넣고(`folding`), CLI가 다음 도구 호출 사이에 접어 넣으면 답 메시지·result의 `user_message_uuids`에 나와 `folded` 이벤트(대기 표시만 뗌, 작업은 그대로). 턴이 끝날 때까지 안 접히면 CLI가 다음 턴으로 돌리므로 `startFolded`가 새 작업으로 시작한다(다시 보내지 않음). 말풍선은 `NEXT STEP`이고 EDIT·CANCEL이 없다: CLI가 들어오자마자 대화에 붙여 `cancelAsyncMessage`·interrupt `cancelQueued` 모두 늦다(`test:steer`로 확인). Esc는 아직 안 읽은 것을 `abandoned`에 두고, CLI가 그 메시지로 새 턴을 열면(`consumed`) 바로 다시 interrupt하고 그 턴을 화면에 보내지 않는다(`swallowTurn`)
-  - 끝난 뒤 보내기: 키맵 `sendAfter`(기본 `Ctrl+Enter`) → `send(…, after)` → 세션이 들고 있다가(`held`) 턴이 끝나면 새 작업으로. 말풍선 `NEXT`. 컴팩트 중에 보낸 것도 같다
-- 차례를 기다리는 메시지(`queuedId`): 자리 대기열(manager `waiting`)과 세션이 들고 있는 것(`held`) 모두 EDIT(입력창으로 되돌림)·CANCEL(`dropQueued`)
-- 입력창 ↑↓: 보낸 글 기록(`usePromptHistory`, localStorage `wt-hist:`). 입력이 비었거나 첫/끝 줄일 때만. `@`는 파일·폴더(끝에 `/`)·`@agent-이름`(`supportedAgents`)
-  - 메뉴가 열린 입력창에는 `data-menu-open`을 달아 App의 전역 키 처리(Esc 중단, Ctrl+K 등)를 건너뛴다
-  - App은 키를 받은 요소부터 위로(`closest`) `data-menu-open`·`data-keys-own`을 찾는다. 덮개·목록 안의 어느 칸(파일 보기의 CodeMirror 찾기 칸 등)에서 눌러도 App으로 가지 않는다. 질문 상자는 `data-pass-esc`라 Esc만 실행 중단으로
-- preload는 sandbox라 CJS(`index.cjs`)로 빌드됨. preload에서는 `electron` 외 모듈 import 금지 (`@shared` 상수는 번들에 포함되므로 허용)
-- UI 문구: 라벨은 영어 대문자, 문장은 한국어 해요체
-  - 라벨(상태·모드·단계·버튼·제목·칸 이름·단축키 안내·진행 문구): `RUNNING` `NEEDS YOU` `COMPACT` `READ session.ts`. 설정의 항목 이름만 문장형 영어(`Clear (twice)`)
-  - 문장(안내·툴팁·확인 경고·오류 설명·빈 화면): 한국어 해요체. '-습니다' 쓰지 말 것
-  - 큰 글자 `--kr`은 `WT Display`(Archivo 900을 굵기 400으로 다시 등록, 라틴만) → Black Han Sans 순서라 영어는 Archivo, 한글은 Black Han Sans로 나온다
-- 디자인은 G안(스위스 포스터, 기본 poster 스킨): 흰 종이 + 검은 굵은 선 + 신호색 빨강 하나. 토큰은 `src/renderer/src/styles.css` 맨 위. 아래 규칙 중 모양(모서리·굵은 선·큰 글자)은 poster 스킨의 것이고, 빨강의 쓰임·움직임·스크롤바·`data-layout-id` 규칙은 모든 스킨이 지킨다
-  - 빨강은 사람이 봐야 할 것(승인 대기·오류)에만 쓴다. 실행 중은 검정, 완료는 외곽선 글자
-  - 큰 글자는 Archivo 900(라틴·숫자)과 Black Han Sans(한글), 본문은 Pretendard, 코드는 Geist Mono. 모두 npm 패키지로 번들한다 (오프라인 동작)
-  - 움직임 토큰(`--ease-out` 나타남, `--ease-io` 상태 전환, `--spring` 숫자)과 시간(`--t-fast/med/slow`)을 쓴다. 깜빡임은 `steps()` 대신 부드러운 맥동으로, 주기는 `--pulse`(살아 있음)·`--pulse-urgent`(사람이 봐야 함) 둘만
-  - 사라지는 요소는 `usePresence`(motion.tsx)로 잠시 붙잡아 `leaving` 클래스로 나가게 한다. 요소 하나는 `<Presence show>`, 목록의 줄은 `usePresenceList`/`<PresenceList>`(빠진 줄을 원래 자리에 잠시 남긴다). 대화·프로젝트를 옮기면 이전 것의 잔상이 새 화면에 남으므로 `scope`(대화 ID 등)를 주거나 붙잡은 값에 ID를 넣어 걸러낸다. 대화 기록은 연 뒤에 새로 들어온 항목만 `enter`로 등장
-  - 모핑(`morph.ts`, View Transitions): 화면을 오갈 때 한 요소가 다음 화면의 요소로 변한다. 홈 카드(펼친 보고서) ↔ 대화창(`card`, App `openChat`·`goHome`, 320ms), 상태 패널 줄 ↔ 세부 화면(`detail`, Chat `changeDetail`, 240ms), 승인창 → 물었던 도구 줄(`ask`, App `respond`가 `permission_resolved`를 바로 적용, 요청의 `toolUseId`, 240ms). `morph(kind, from, update, to, wide)`가 from에 이름을 붙여 찍고 다음 프레임에 `flushSync(update)` 뒤 to에 같은 이름
-    - 문서 전체: 평소에는 찍지 않아(`:root { view-transition-name: none }`) 나머지는 바로 바뀌고 도는 중에도 누를 수 있다. 넓게 바뀌는 것(`wide`: card, 세부 화면 열기)만 찍어 새 화면을 아래 깔고 옛 화면이 위에서 200ms에 사라진다. 세부 화면 닫기는 찍지 않는다(옛 화면에 남은 세부 화면 자리 흰 바탕이 돌아온 기록을 덮는다)
-    - 이어지는 쌍: 보통 합성(mix-blend-mode normal)으로 새 모습 160ms가 위에서 차오르고 옛 모습 120ms가 바로 사라진다. 새 모습 뒤에는 `--paper`(투명하게 찍힌 화면 아래로 옛 모습이 비치지 않게). 틀 폭에 맞춰 줄기만 하고 키우지 않는다(`max-width: max-content`). plus-lighter로 시간을 어긋나게 겹치면 합이 1보다 작아 뒤가 비쳐 깜빡인다
-    - 새로 그려진 화면의 등장 움직임(승인창 wipe·기록 줄 enter 등)은 `finish()`로 끝 모습에(card는 `.stage`, detail은 `.chat-body`). 모핑과 두 번 움직이면 깜빡여 보인다. 새 화면을 그리는 동안(`isMorphing`) `usePresence`는 나가는 요소를 붙잡지 않고, 모핑으로 들어온 `.stage`는 `quiet`
-    - 키 연타: 앞 모핑이 도는 중에 또 부르면 움직이지 않고 바로 바꾼다. 모핑 없이 바꾸는 경로도 `afterMorph`로 앞 update 뒤에 줄 선다(아니면 늦게 온 앞 update가 덮는다). 토글 키(Ctrl+J)는 아직 그리지 않은 바뀜(`detailPending`, 다시 그릴 때 푼다)을 기준으로 판단한다
-    - glass 스킨은 모핑하지 않고 바로 바꾼다: 유리 판(backdrop-filter)은 찍힌 모습에 뒤 배경이 없어 도는 동안 밝게 보이다 끝나는 순간 툭 어두워진다. 스크롤 영역에 가려 일부만 보이는 요소는 잇지 않는다(`inView`). 움직임 줄이기면 자리를 잇지 않고 화면 전체를 120ms에 바꾼다(`fade`). 탭 이동처럼 하루에 수없이 하는 키 동작은 모핑하지 않는다. 보낸 글 → 말풍선은 IPC를 거쳐 오므로 Chat `sentFrom`의 FLIP(`el.animate`, 240ms)
-    - 확인은 out/ 앱을 임시 데이터로 띄워 CDP `Page.startScreencast`로 실제 속도 프레임을 받아 영역 밝기를 잰다. 깜빡임은 밝기가 한 방향이 아니라 튀었다 돌아오는 것으로 보인다
-  - 글자가 통째로 바뀌는 칸은 `key`를 바꿔 `.swap`(흐려졌다 나타남), 숫자는 `<Roll className="num">`(굴러감)·`<Odo>`(한 자리). 펼치는 `details`는 `::details-content` 높이 전환을 같이 둔다
-  - 반복 애니메이션은 transform·opacity만 움직인다 (배경 위치 등 다시 그리기 유발 금지). 전광판은 `el.animate`(transform, 합성 스레드)로 일정 속도: 길이가 바뀌면 지금 자리에서 다시 걸고, 전광판을 숨긴 스킨(display: none)에서는 걸지 않는다. rAF로 프레임마다 `style.transform`을 쓰면 프레임마다 스타일을 다시 계산해 가만히 있어도 Blink GC 할당이 초당 0.65MB였다
-  - `el.animate()`(Web Animations)로 건 무한 반복(`iterations: Infinity`)·`fill: 'forwards'` 애니메이션은 요소가 사라질 때 꼭 `cancel()`한다. 안 하면 요소가 문서에서 빠져도 문서 타임라인에 남아 그 요소가 달린 화면 전체를 붙잡는다(상태 패널 `Equalizer`가 대화를 옮길 때마다 옛 대화 기록 DOM을 통째로 남겨 렌더러가 몇 시간에 수백 MB가 됐다. `/diag` 힙 스냅샷으로 찾음). CSS 애니메이션은 요소와 함께 정리되므로 해당 없음
-  - 글꼴 조각이 data URI로 인라인되므로 CSP에 `font-src 'self' data:`가 필요하다
-  - 스크롤바는 styles.css 맨 위 `::-webkit-scrollbar` 디자인 하나로 통일한다. 스크롤 요소에 `scrollbar-width: thin`·`scrollbar-color`를 쓰면 Chromium이 그 디자인을 무시하고 OS 기본 막대를 그리므로 쓰지 말 것(숨길 때 `none`만). 좁은 곳은 그 선택자에 `::-webkit-scrollbar { width: 8px }`
-  - 모서리는 둥글리지 않는다(poster 스킨). `data-layout-id` 요소(진행 띠·보고 줄)에는 CSS 등장 애니메이션을 걸지 말 것. 위치 이동 애니메이션(`motion.tsx`)과 충돌한다. 새로 나타나는 보고 줄은 위에서 떨어지고, 나머지는 아래에서 떠오른다(`useLayoutMotion`)
+- 키보드: 사용자는 40% 배열 키보드를 쓴다. 단축키는 알파벳 + Ctrl/Alt/Shift만으로 되게 하고 숫자·방향키·F키·백틱은 보조로만 둔다. 터미널 앱이라 Ctrl+글자는 셸에 양보하고, 앱 키는 Ctrl+Shift / Alt / Ctrl+Alt로 잡는다. 단축키는 키맵 한 곳(`ACTIONS`)에 모으고 하드코딩하지 않는다
+- UI 문구: 상태 칩은 영어 대문자(`RUNNING`), 버튼·메뉴·설정 항목은 영어 문장형(`Add service`), 문장(안내·오류·빈 화면)은 한국어 해요체. '-습니다'를 쓰지 않는다
+- 디자인: when 시리즈 FOG(안개 + 라임). 토큰 원본은 whencode `src/renderer/src/styles/tokens.css`. 라임은 고른 것·지금 볼 것·주 버튼에만, 빨강(`--danger`)은 사람이 봐야 할 것에만. 화면 코드에 색을 직접 쓰지 않고 역할 토큰만 쓴다
+- Windows·macOS 둘 다 고려한다: Windows는 머리 오른쪽 끝 ×, macOS는 머리 왼쪽 신호등. 단축키는 Ctrl 기반 그대로 두고 표기만 OS에 맞춘다
+- 스크롤바는 `::-webkit-scrollbar` 디자인 하나로. `scrollbar-width`·`scrollbar-color`를 쓰면 OS 기본 막대가 그려지므로 쓰지 않는다
+- 반복 애니메이션은 transform·opacity만. `el.animate()`로 건 무한 반복·`fill: 'forwards'` 애니메이션은 요소가 사라질 때 꼭 `cancel()` (안 하면 화면 전체가 메모리에 남는다)
+- 창은 숨겨도 그리기를 멈추지 않게(`backgroundThrottling: false`) 하고, 숨은 동안 도는 것은 앱이 스스로 멈춘다
+- Windows에서 셸을 끝낼 때는 `taskkill /T /F`로 프로세스 트리째. node-pty `kill()`만 하면 셸·conhost가 남는다
+- node-pty는 `asarUnpack`에 넣고 `npmRebuild: false` (켜 두면 소스 빌드를 시도하다 실패한다)
+- 로컬 통로(MCP·덱)는 127.0.0.1만, Host·Origin을 확인해 웹 페이지가 부르지 못하게 한다
+- 렌더러에서만 쓰는 패키지는 devDependencies에 둔다 (번들에 들어가므로)

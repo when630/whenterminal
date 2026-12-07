@@ -1,0 +1,403 @@
+import { useSyncExternalStore } from 'react'
+import { Terminal, type ILink, type ITheme } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
+import { WebLinksAddon } from '@xterm/addon-web-links'
+import '@xterm/xterm/css/xterm.css'
+import { DEFAULT_KEYMAP, type Keymap } from '@shared/keymap'
+import type { PtyInfo } from '@shared/types'
+import { actionFor, IS_MAC } from './keys'
+import { onWindowShown } from './window-shown'
+
+// 셸 탭마다 xterm 화면 하나. 화면은 탭·프로젝트를 옮겨도 버리지 않고 다시 붙여 스크롤·선택이 그대로 남는다.
+// 셸(node-pty)은 메인이 들고 있고 tabId로 오간다. 이전 앱의 terminal.tsx에서 서랍·대화 부분을 빼고 가져왔다
+
+export interface TabMeta {
+  info?: PtyInfo
+  /** 셸이 끝났으면 종료 코드 */
+  exited?: number
+  /** 오래 돈 명령이 끝났는데 아직 보지 않았다 */
+  done?: boolean
+  /** 셸을 띄우지 못했다 */
+  error?: string
+}
+
+interface Entry {
+  tabId: string
+  term: Terminal
+  fit: FitAddon
+  search: SearchAddon
+  el: HTMLDivElement
+  opened: boolean
+  started: boolean
+  /** Enter로 시작한 명령 (끝남 감지용) */
+  cmd?: { text: string; at: number }
+  /** 지난 Enter 뒤로 친 글자 (화면에 아직 안 찍혔을 때 명령 이름 대신) */
+  typed: string
+  quiet?: ReturnType<typeof setTimeout>
+}
+
+const entries = new Map<string, Entry>()
+let metas: Record<string, TabMeta> = {}
+const listeners = new Set<() => void>()
+// 키 처리(xterm 안)는 React 밖이라 지금 키맵·보고 있는 탭·이름을 여기에 둔다
+let keymap: Keymap = DEFAULT_KEYMAP
+let activeTab: string | null = null
+let nameOf: (tabId: string) => string = (id) => id
+
+export function setKeymap(k: Keymap): void {
+  keymap = k
+}
+export function setActiveTab(tabId: string | null): void {
+  activeTab = tabId
+  if (tabId && metas[tabId]?.done) setMeta(tabId, { done: false })
+}
+export function setNamer(fn: (tabId: string) => string): void {
+  nameOf = fn
+}
+
+function setMeta(tabId: string, patch: Partial<TabMeta>): void {
+  metas = { ...metas, [tabId]: { ...metas[tabId], ...patch } }
+  listeners.forEach((l) => l())
+}
+
+export function useTabMetas(): Record<string, TabMeta> {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    },
+    () => metas,
+  )
+}
+
+// ── 색·글꼴: 앱 테마(FOG 토큰)를 따른다 ──
+
+const PALETTE: Record<'fog' | 'fog-dark', Partial<ITheme>> = {
+  fog: {
+    black: '#151a21', red: '#a02a22', green: '#1d6b4f', yellow: '#7c4a00', blue: '#1f5f99', magenta: '#6b3fa0', cyan: '#11697a', white: '#8a939e',
+    brightBlack: '#4f5865', brightRed: '#c2362c', brightGreen: '#23845f', brightYellow: '#946000', brightBlue: '#2a74b8', brightMagenta: '#8150c0', brightCyan: '#16829a', brightWhite: '#3f4752',
+    selectionBackground: 'rgba(71, 96, 0, 0.22)',
+  },
+  'fog-dark': {
+    black: '#29303a', red: '#ff8a7a', green: '#5fd3a0', yellow: '#e8b04a', blue: '#7cc4ff', magenta: '#c9a6ff', cyan: '#6fd6e0', white: '#b8c1cc',
+    brightBlack: '#5b6573', brightRed: '#ffa89b', brightGreen: '#86e3b9', brightYellow: '#f2c676', brightBlue: '#a3d6ff', brightMagenta: '#dcc3ff', brightCyan: '#97e4eb', brightWhite: '#e4e9ef',
+    selectionBackground: 'rgba(198, 238, 58, 0.22)',
+  },
+}
+
+function themeFromCss(): { theme: ITheme; font: string } {
+  const css = getComputedStyle(document.documentElement)
+  const v = (name: string, fallback: string): string => css.getPropertyValue(name).trim() || fallback
+  const key = document.documentElement.dataset.theme === 'fog-dark' ? 'fog-dark' : 'fog'
+  const bg = v('--surface', '#f7f9fa')
+  const fg = v('--text', '#151a21')
+  return { theme: { background: bg, foreground: fg, cursor: fg, cursorAccent: bg, ...PALETTE[key] }, font: v('--mono', 'monospace') }
+}
+
+/** 찾기 강조: 신호색(빨강)은 쓰지 않는다 */
+function searchOptions(incremental = false): ISearchOptions {
+  const dark = document.documentElement.dataset.theme === 'fog-dark'
+  return {
+    incremental,
+    decorations: dark
+      ? { matchBackground: '#3a4250', matchOverviewRuler: '#98a2af', activeMatchBackground: '#4d5e1f', activeMatchColorOverviewRuler: '#c6ee3a' }
+      : { matchBackground: '#d6dde4', matchOverviewRuler: '#4f5865', activeMatchBackground: '#c6ee3a', activeMatchColorOverviewRuler: '#476000' },
+  }
+}
+
+/**
+ * 글꼴을 받은 뒤에 xterm에 준다. xterm은 글꼴을 바꿀 때만 글자 폭을 재므로, 덜 받은 채 주면 대신 쓴 글꼴 폭으로 굳는다.
+ * 받은 뒤 같은 이름을 다시 주면 재지 않으므로 빈 값으로 한 번 바꿨다가 돌린다
+ */
+function applyFont(e: Entry, font: string): void {
+  e.term.options.fontFamily = font
+  void document.fonts.load(`13px ${font}`).then(() => {
+    if (e.term.options.fontFamily !== font) return
+    e.term.options.fontFamily = 'monospace'
+    e.term.options.fontFamily = font
+    if (e.opened) e.fit.fit()
+  })
+}
+
+// 메인에서 오는 출력·종료는 한 곳에서 받아 탭별 화면으로 나눈다
+let wired = false
+function wire(): void {
+  if (wired) return
+  wired = true
+  window.api.onPtyData((tabId, data) => {
+    const e = entries.get(tabId)
+    if (!e) return
+    e.term.write(data)
+    if (e.cmd) watchQuiet(e)
+  })
+  window.api.onPtyExit((tabId, code) => {
+    const e = entries.get(tabId)
+    if (!e) return
+    e.started = false
+    e.cmd = undefined
+    e.term.write(`\r\n\x1b[2m[셸이 끝났어요 · 코드 ${code}]\x1b[0m\r\n`)
+    setMeta(tabId, { exited: code })
+  })
+  // 테마를 바꾸면 터미널 색도 따라간다
+  new MutationObserver(() => {
+    const { theme, font } = themeFromCss()
+    entries.forEach((e) => {
+      e.term.options.theme = theme
+      if (e.term.options.fontFamily !== font) applyFont(e, font)
+    })
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] })
+  // 창이 숨은 동안 커서 깜빡임을 멈춘다 (숨어도 그리기는 계속하므로)
+  onWindowShown((shown) => entries.forEach((e) => (e.term.options.cursorBlink = shown)))
+}
+
+// ── 오래 돈 명령이 끝나면 알림 ─────────────────────────────
+// 셸 통합 없이: Enter로 명령을 시작하고, 출력이 잠잠해졌을 때 커서 줄이 프롬프트처럼 보이면 끝난 것으로 본다.
+// 서버처럼 계속 도는 명령은 프롬프트로 돌아오지 않으니 알리지 않는다. 셸 통합(OSC 133)은 M4
+
+const LONG_MS = 10_000
+const longMs = (): number => (window as { __termLongMs?: number }).__termLongMs ?? LONG_MS
+const QUIET_MS = 800
+/** 줄 끝이 프롬프트 기호 (PS C:\x> · C:\x> · user@host:~$ · % · ❯ …) */
+const PROMPT_END = /[>$#%❯➜λ»]$/
+/** 프롬프트 뒤의 명령 글자 */
+const AFTER_PROMPT = /^(?:PS [^>]*>|[A-Za-z]:\\[^>]*>|.*?[$#%❯➜λ»])\s?(.*)$/
+
+function cursorLine(term: Terminal): string {
+  const buf = term.buffer.active
+  return buf.getLine(buf.baseY + buf.cursorY)?.translateToString(true) ?? ''
+}
+
+function onInput(e: Entry, d: string): void {
+  const enter = d.indexOf('\r')
+  if (enter < 0) {
+    if (d === '\x7f' || d === '\b') e.typed = e.typed.slice(0, -1)
+    else if (!d.startsWith('\x1b')) e.typed += d.replace(/[\x00-\x1f]/g, '')
+    return
+  }
+  const typed = (e.typed + d.slice(0, enter)).trim()
+  e.typed = ''
+  // 전체 화면 프로그램(vim·less …) 안의 Enter는 명령이 아니다
+  if (e.term.buffer.active.type !== 'normal') return
+  const text = AFTER_PROMPT.exec(cursorLine(e.term))?.[1]?.trim() || typed
+  e.cmd = text ? { text, at: Date.now() } : undefined
+}
+
+function watchQuiet(e: Entry): void {
+  if (e.quiet) clearTimeout(e.quiet)
+  e.quiet = setTimeout(() => {
+    e.quiet = undefined
+    const cmd = e.cmd
+    if (!cmd || e.term.buffer.active.type !== 'normal' || !PROMPT_END.test(cursorLine(e.term).trimEnd())) return
+    e.cmd = undefined
+    const ms = Date.now() - cmd.at - QUIET_MS
+    if (ms >= longMs()) commandDone(e, cmd.text, ms)
+  }, QUIET_MS)
+}
+
+const duration = (ms: number): string => {
+  const s = Math.round(ms / 1000)
+  return s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`
+}
+
+function commandDone(e: Entry, text: string, ms: number): void {
+  if (document.hasFocus() && activeTab === e.tabId) return
+  setMeta(e.tabId, { done: true })
+  void window.api.notifyDone(e.tabId, `COMMAND DONE · ${nameOf(e.tabId)}`, `${text.slice(0, 120)} · ${duration(ms)}`)
+}
+
+// ── 링크: URL과 파일 경로는 Ctrl(macOS는 ⌘)+클릭만. 그냥 누르면 터미널을 누르는 것과 같다 ──
+
+/** 경로처럼 보이는 것: 드라이브·./·../·/로 시작하거나 폴더 구분이 있고, 확장자가 있다. :줄(:칸)이 붙을 수 있다 */
+const PATH_RE = /(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\\/]|[\w@.-]+[\\/])[\w@.\-\\/]*\.[A-Za-z0-9]+(?::\d+(?::\d+)?)?/g
+const withMod = (ev: MouseEvent): boolean => ev.ctrlKey || ev.metaKey
+
+/** 경로를 누르면 그 경로를 입력줄 커서 자리에 넣는다 (파일 보기는 이 앱에 없다) */
+function pathLinks(e: Entry, y: number): ILink[] {
+  const line = e.term.buffer.active.getLine(y - 1)?.translateToString(true) ?? ''
+  const links: ILink[] = []
+  for (const m of line.matchAll(PATH_RE)) {
+    const text = m[0]
+    if (/[a-z]+:\/\/\S*$/i.test(line.slice(0, m.index))) continue
+    links.push({
+      text,
+      range: { start: { x: m.index + 1, y }, end: { x: m.index + text.length, y } },
+      decorations: { underline: true, pointerCursor: true },
+      activate: (ev) => {
+        if (!withMod(ev)) return
+        const quoted = /\s/.test(text) ? `"${text}"` : text
+        window.api.ptyWrite(e.tabId, `${quoted} `)
+        e.term.focus()
+      },
+    })
+  }
+  return links
+}
+
+// ── 화면 ──
+
+function entryOf(tabId: string): Entry {
+  wire()
+  const found = entries.get(tabId)
+  if (found) return found
+  const { theme, font } = themeFromCss()
+  // allowProposedApi: 찾기 결과 강조(decorations)에 필요
+  const term = new Terminal({ fontFamily: font, fontSize: 13, lineHeight: 1.25, cursorBlink: true, scrollback: 10000, theme, allowProposedApi: true })
+  const fit = new FitAddon()
+  const search = new SearchAddon()
+  term.loadAddon(fit)
+  term.loadAddon(search)
+  term.loadAddon(new WebLinksAddon((ev, uri) => withMod(ev) && void window.api.openExternal(uri)))
+  const el = document.createElement('div')
+  el.className = 'term-xterm'
+  el.dataset.terminal = tabId
+  const entry: Entry = { tabId, term, fit, search, el, opened: false, started: false, typed: '' }
+  if (!document.fonts.check(`13px ${font}`)) applyFont(entry, font)
+  term.registerLinkProvider({ provideLinks: (y, cb) => cb(pathLinks(entry, y)) })
+  term.onData((d) => {
+    // 셸이 끝난 탭: Enter로 다시 띄운다
+    if (metas[tabId]?.exited !== undefined) {
+      if (d.includes('\r')) restart(tabId)
+      return
+    }
+    onInput(entry, d)
+    window.api.ptyWrite(tabId, d)
+  })
+  term.onResize(({ cols, rows }) => window.api.ptyResize(tabId, cols, rows))
+  term.attachCustomKeyEventHandler((ev) => {
+    if (ev.type !== 'keydown') return true
+    // 앱 단축키는 셸로 보내지 않는다 (App의 키 처리가 받는다)
+    if (actionFor(ev, keymap)) return false
+    // 복사: 선택이 있을 때 Ctrl+C, 그리고 Ctrl+Shift+C. 직접 처리한 키는 기본 동작도 막는다 (안 막으면 Chromium이 붙여넣기를 또 낸다)
+    const copy = (ev.ctrlKey && ev.shiftKey && !ev.altKey && ev.code === 'KeyC') || (ev.ctrlKey && !ev.shiftKey && !ev.altKey && ev.code === 'KeyC' && term.hasSelection())
+    if (copy) {
+      ev.preventDefault()
+      void navigator.clipboard.writeText(term.getSelection()).catch(() => {})
+      term.clearSelection()
+      return false
+    }
+    // 붙여넣기: Ctrl+Shift+V, 그리고 Windows·Linux는 Ctrl+V도. macOS의 Ctrl+V는 셸의 ^V로 두고 ⌘V는 편집 메뉴가 붙여넣는다
+    const paste = ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.code === 'KeyV' && (ev.shiftKey || !IS_MAC)
+    if (paste) {
+      ev.preventDefault()
+      void navigator.clipboard.readText().then((t) => t && term.paste(t)).catch(() => {})
+      return false
+    }
+    return true
+  })
+  entries.set(tabId, entry)
+  return entry
+}
+
+/** 셸을 띄운다 (이미 떠 있으면 그대로). 앱을 새로 고친 뒤라면 지금까지의 출력을 다시 그린다 */
+async function start(e: Entry): Promise<void> {
+  if (e.started) return
+  e.started = true
+  try {
+    const info = await window.api.ptyOpen(e.tabId, e.term.cols, e.term.rows)
+    if (info.buffer) e.term.write(info.buffer)
+    setMeta(e.tabId, { info: { shell: info.shell, kind: info.kind, cwd: info.cwd, pid: info.pid }, exited: undefined, error: undefined })
+  } catch (err) {
+    e.started = false
+    const msg = err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err)
+    e.term.write(`\x1b[31m셸을 띄우지 못했어요: ${msg}\x1b[0m\r\n`)
+    setMeta(e.tabId, { error: msg })
+  }
+}
+
+/**
+ * 탭의 화면을 host에 붙인다. 처음이면 xterm을 열고 셸을 띄운다. 떼는 함수를 돌려준다 (화면은 버리지 않는다)
+ */
+export function attach(tabId: string, host: HTMLElement, focus: boolean): () => void {
+  const e = entryOf(tabId)
+  host.appendChild(e.el)
+  if (!e.opened) {
+    e.term.open(e.el)
+    e.opened = true
+  }
+  let frame = 0
+  const refit = (): void => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => {
+      if (e.el.isConnected && e.el.clientWidth > 0 && e.el.clientHeight > 0) e.fit.fit()
+    })
+  }
+  e.fit.fit()
+  const ro = new ResizeObserver(refit)
+  ro.observe(host)
+  void start(e)
+  if (focus) requestAnimationFrame(() => focusTab(tabId))
+  return () => {
+    cancelAnimationFrame(frame)
+    ro.disconnect()
+    if (e.el.parentElement === host) host.removeChild(e.el)
+  }
+}
+
+/** 팔레트·설정 같은 떠 있는 창이 열려 있으면 터미널이 포커스를 가져가지 않는다 (늦게 온 포커스 요청이 칸을 빼앗지 않게) */
+const overlayOpen = (): boolean => !!document.querySelector('[role="dialog"]')
+
+export function focusTab(tabId: string): void {
+  if (overlayOpen()) return
+  entries.get(tabId)?.term.focus()
+}
+
+/** 셸이 끝난 탭을 다시 띄운다 */
+export function restart(tabId: string): void {
+  const e = entries.get(tabId)
+  if (!e) return
+  e.term.reset()
+  e.started = false
+  e.cmd = undefined
+  setMeta(tabId, { exited: undefined })
+  void start(e).then(() => focusTab(tabId))
+}
+
+/** 다른 셸로 바꾼다: 메인이 지금 셸을 끝내고 탭의 셸을 바꾼 뒤 화면을 비우고 새로 띄운다 */
+export async function switchShell(tabId: string, shell: Parameters<typeof window.api.setTabShell>[1]): Promise<void> {
+  const e = entries.get(tabId)
+  await window.api.setTabShell(tabId, shell)
+  if (!e) return
+  e.term.reset()
+  e.started = false
+  e.cmd = undefined
+  setMeta(tabId, { exited: undefined, info: undefined })
+  await start(e)
+  focusTab(tabId)
+}
+
+/** 탭을 닫았다: 메인이 셸을 끝냈으므로 화면만 버린다 */
+export function disposeTab(tabId: string): void {
+  const e = entries.get(tabId)
+  if (!e) return
+  if (e.quiet) clearTimeout(e.quiet)
+  e.term.dispose()
+  e.el.remove()
+  entries.delete(tabId)
+  const { [tabId]: _gone, ...rest } = metas
+  metas = rest
+  listeners.forEach((l) => l())
+}
+
+// ── 찾기 ──
+
+export function findIn(tabId: string, q: string, dir: 1 | -1, incremental = false): void {
+  const e = entries.get(tabId)
+  if (!e || !q) return
+  if (dir === 1) e.search.findNext(q, searchOptions(incremental))
+  else e.search.findPrevious(q, searchOptions())
+}
+
+export function onFindResults(tabId: string, cb: (r: { index: number; count: number }) => void): () => void {
+  const e = entries.get(tabId)
+  if (!e) return () => {}
+  const d = e.search.onDidChangeResults(({ resultIndex, resultCount }) => cb({ index: resultIndex, count: resultCount }))
+  return () => {
+    d.dispose()
+    e.search.clearDecorations()
+  }
+}
+
+export function clearFind(tabId: string): void {
+  entries.get(tabId)?.search.clearDecorations()
+}

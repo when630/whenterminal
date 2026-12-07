@@ -1,8 +1,8 @@
-import type { WhenTerminalApi } from '../shared/types'
+import type { Api } from '../shared/api'
 
 declare global {
   interface Window {
-    api: WhenTerminalApi
+    api: Api
   }
 }
 

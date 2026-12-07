@@ -1,0 +1,83 @@
+/*
+ * 역할 토큰: when 시리즈 FOG(안개 + 라임). 원본은 whencode src/renderer/src/styles/tokens.css — 값을 바꾸려면 시리즈 쪽과 함께
+ * - 색: --bg 바깥 바탕 / --surface 칸 면 / --surface-dim 칸 안 옅은 면 / --text·--text2·--muted 글자 3단 / --line 선
+ *   --accent 글자·선으로 쓰는 포인트 / --wash 누름·채움 / --sel 고른 줄 / --inset 입력 바닥 / --lime 주 강조 면 · --on-lime 그 위 글자
+ *   --success·--warning·--danger 신호 (--info는 이 앱에서 더한 정보색: MCP 칩·ANSI 파랑)
+ * - 라임은 고른 것·지금 볼 것·주 버튼에만. 빨강은 사람이 봐야 할 것(죽은 서비스·오류)에만
+ * - 화면 코드는 직접 색을 쓰지 않고 이 토큰만 쓴다. 창 바탕색(main THEME_BG)은 --bg와 같아야 한다
+ */
+:root,
+:root[data-theme='fog'] {
+  --bg: #e8ecf0;
+  --surface: #f7f9fa;
+  --surface-dim: #f0f3f5;
+  --text: #151a21;
+  --text2: #3f4752;
+  --muted: #4f5865;
+  --line: #d0d8e0;
+  --accent: #476000;
+  --wash: #dce2e8;
+  --sel: #ddedb6;
+  --lime: #c6ee3a;
+  --on-lime: #1a2200;
+  --inset: #dde3e9;
+  --success: #1d6b4f;
+  --warning: #7c4a00;
+  --danger: #a02a22;
+  --info: #1f5f99;
+  --shadow-pop: 0 16px 40px rgba(20, 30, 45, 0.16), 0 2px 6px rgba(20, 30, 45, 0.08);
+  --scrim: rgba(21, 26, 33, 0.28);
+  color-scheme: light;
+}
+
+:root[data-theme='fog-dark'] {
+  --bg: #12161c;
+  --surface: #1a1f27;
+  --surface-dim: #161b22;
+  --text: #e4e9ef;
+  --text2: #b8c1cc;
+  --muted: #98a2af;
+  --line: #29303a;
+  --accent: #c6ee3a;
+  --wash: #232a34;
+  --sel: #2b3420;
+  --lime: #c6ee3a;
+  --on-lime: #1a2200;
+  --inset: #0e1116;
+  --success: #5fd3a0;
+  --warning: #e8b04a;
+  --danger: #ff8a7a;
+  --info: #7cc4ff;
+  --shadow-pop: 0 16px 44px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --scrim: rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+
+:root {
+  --ok-dim: color-mix(in srgb, var(--success) 15%, transparent);
+  --bad-dim: color-mix(in srgb, var(--danger) 12%, transparent);
+  --warn-dim: color-mix(in srgb, var(--warning) 13%, transparent);
+  --info-dim: color-mix(in srgb, var(--info) 14%, transparent);
+
+  --font: Inter, Pretendard, 'Pretendard Variable', 'Segoe UI', 'Malgun Gothic', sans-serif;
+  --mono: 'Cascadia Code', D2Coding, Consolas, ui-monospace, monospace;
+
+  /* 둥글기: 줄·탭·입력 6px, 카드·칸 10px, 떠 있는 창 12px */
+  --r-row: 6px;
+  --r-card: 10px;
+  --r-pop: 12px;
+
+  /* 움직임 (whencode와 같은 곡선·길이). 반복 애니메이션은 transform·opacity만 */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-io: cubic-bezier(0.65, 0, 0.35, 1);
+  --t-fast: 120ms;
+  --t-med: 200ms;
+
+  /* 크기 (whencode 밀도 Default) */
+  --ph-h: 44px;
+  --ctl-h: 34px;
+  --ctl-h-sm: 28px;
+  --icon-h: 30px;
+  --row-h: 34px;
+}

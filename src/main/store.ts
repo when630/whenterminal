@@ -1,190 +1,168 @@
 import { app } from 'electron'
-import { mkdirSync } from 'node:fs'
-import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { EFFORT_LEVELS, openConversations, QUICK_DEFAULT_EFFORT, QUICK_DEFAULT_MODEL, QUICK_PROJECT_ID, type Conversation, type EffortLevel, type Project, type StoredTask } from '@shared/types'
-import { draftTitle } from './agent/title'
-import { readJson, writeJson } from './json-file'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, join } from 'node:path'
+import { HOME_PROJECT_ID, type AppState, type Project, type TabDef, type TerminalShell } from '@shared/types'
 
-/** 프로젝트·대화 목록을 userData/projects.json에 저장. 카드 순서 = 배열 순서 (숫자키 고정). */
+// userData/terminal.json: 프로젝트와 탭 구성. 셸 출력·상태는 저장하지 않는다 (다시 켜면 탭을 열 때 새 셸)
+
+const newId = (): string => randomUUID().slice(0, 8)
+
+function homeProject(): Project {
+  return { id: HOME_PROJECT_ID, name: 'Home', path: homedir(), tabs: [] }
+}
+
+function sanitizeTab(raw: unknown): TabDef | null {
+  const t = raw as Partial<TabDef> | null
+  if (!t || typeof t.id !== 'string') return null
+  return { id: t.id, kind: 'shell', ...(typeof t.title === 'string' && t.title ? { title: t.title } : {}), ...(typeof t.shell === 'string' ? { shell: t.shell as TerminalShell } : {}) }
+}
+
+function sanitizeProject(raw: unknown): Project | null {
+  const p = raw as Partial<Project> | null
+  if (!p || typeof p.id !== 'string' || typeof p.path !== 'string') return null
+  const tabs = Array.isArray(p.tabs) ? p.tabs.map(sanitizeTab).filter((t): t is TabDef => !!t) : []
+  return { id: p.id, name: typeof p.name === 'string' && p.name ? p.name : basename(p.path), path: p.path, tabs, activeTab: tabs.some((t) => t.id === p.activeTab) ? p.activeTab : tabs[0]?.id }
+}
+
 export class ProjectStore {
-  private readonly file = join(app.getPath('userData'), 'projects.json')
-  private projects: Project[] = []
-  /** 질문 창의 숨은 프로젝트 (userData/quick.json). list()에는 없고 get()으로만 찾는다 */
-  private readonly quickFile = join(app.getPath('userData'), 'quick.json')
-  private quickProject: Project
-  /** 마지막으로 고른 effort (userData/prefs.json). 새 대화는 이 값으로 시작한다. 질문 창은 제외 */
-  private readonly prefsFile = join(app.getPath('userData'), 'prefs.json')
-  private lastEffort?: EffortLevel
+  private readonly file = join(app.getPath('userData'), 'terminal.json')
+  private state: AppState
 
-  constructor() {
-    const prefs = readJson(this.prefsFile) as { lastEffort?: EffortLevel } | null
-    if (prefs?.lastEffort && EFFORT_LEVELS.includes(prefs.lastEffort)) this.lastEffort = prefs.lastEffort
-    const saved = readJson(this.file)
-    if (Array.isArray(saved)) this.projects = saved as Project[]
-    const path = join(app.getPath('userData'), 'quick')
-    mkdirSync(path, { recursive: true })
-    const q = readJson(this.quickFile) as Project | null
-    this.quickProject =
-      q && Array.isArray(q.conversations) && q.conversations.length
-        ? { ...q, id: QUICK_PROJECT_ID, path }
-        : {
-            id: QUICK_PROJECT_ID,
-            name: 'ASK',
-            path,
-            conversations: [{ id: randomUUID(), title: 'ASK', titleSource: 'custom', mode: 'default', modelChoice: QUICK_DEFAULT_MODEL, effort: QUICK_DEFAULT_EFFORT }],
-          }
+  constructor(private readonly onChange: (state: AppState) => void) {
+    let raw: Partial<AppState> = {}
+    try {
+      if (existsSync(this.file)) raw = JSON.parse(readFileSync(this.file, 'utf8'))
+    } catch {
+      raw = {}
+    }
+    const projects = (Array.isArray(raw.projects) ? raw.projects : []).map(sanitizeProject).filter((p): p is Project => !!p)
+    if (!projects.some((p) => p.id === HOME_PROJECT_ID)) {
+      // 처음 켰을 때는 Home에 셸 탭 하나로 시작한다
+      const home = homeProject()
+      if (projects.length === 0) {
+        const tab: TabDef = { id: newId(), kind: 'shell' }
+        home.tabs = [tab]
+        home.activeTab = tab.id
+      }
+      projects.unshift(home)
+    }
+    const active = projects.some((p) => p.id === raw.activeProject) ? raw.activeProject! : projects[0].id
+    this.state = { projects, activeProject: active }
   }
 
-  list(): Project[] {
-    return structuredClone(this.projects)
+  get(): AppState {
+    return this.state
   }
 
-  quick(): Project {
-    return structuredClone(this.quickProject)
+  project(id: string): Project | undefined {
+    return this.state.projects.find((p) => p.id === id)
   }
 
-  get(projectId: string): Project | undefined {
-    if (projectId === QUICK_PROJECT_ID) return this.quickProject
-    return this.projects.find((p) => p.id === projectId)
+  /** 탭이 든 프로젝트 */
+  projectOfTab(tabId: string): Project | undefined {
+    return this.state.projects.find((p) => p.tabs.some((t) => t.id === tabId))
   }
 
-  getConversation(projectId: string, conversationId: string): Conversation | undefined {
-    return this.get(projectId)?.conversations.find((c) => c.id === conversationId)
+  private commit(next: AppState): AppState {
+    this.state = next
+    writeFileSync(this.file, JSON.stringify(next, null, 2))
+    this.onChange(next)
+    return next
+  }
+
+  private mapProject(id: string, fn: (p: Project) => Project): AppState {
+    return this.commit({ ...this.state, projects: this.state.projects.map((p) => (p.id === id ? fn(p) : p)) })
   }
 
   addProject(path: string): Project {
-    const project: Project = {
-      id: randomUUID(),
-      name: basename(path) || path,
-      path,
-      conversations: [this.newConversation(1)],
+    const found = this.state.projects.find((p) => p.path.toLowerCase() === path.toLowerCase() && p.id !== HOME_PROJECT_ID)
+    if (found) {
+      this.select(found.id)
+      return found
     }
-    this.projects.push(project)
-    this.save()
-    return project
+    const p: Project = { id: newId(), name: basename(path) || path, path, tabs: [] }
+    this.commit({ projects: [...this.state.projects, p], activeProject: p.id })
+    return p
   }
 
-  removeProject(projectId: string): void {
-    this.projects = this.projects.filter((p) => p.id !== projectId)
-    this.save()
+  /** 프로젝트를 목록에서 뺀다 (폴더는 건드리지 않는다). 지운 프로젝트의 탭 ID들을 돌려준다 */
+  removeProject(id: string): string[] {
+    const p = this.project(id)
+    if (!p || id === HOME_PROJECT_ID) return []
+    const projects = this.state.projects.filter((x) => x.id !== id)
+    const at = this.state.projects.indexOf(p)
+    const active = this.state.activeProject === id ? projects[Math.min(at, projects.length - 1)].id : this.state.activeProject
+    this.commit({ projects, activeProject: active })
+    return p.tabs.map((t) => t.id)
   }
 
-  /** 프로젝트를 목록의 to번째 자리로 옮긴다 (홈 열 글자·Alt+A~L도 이 순서를 따른다) */
-  moveProject(projectId: string, to: number): void {
-    const from = this.projects.findIndex((p) => p.id === projectId)
-    if (from < 0) return
-    const at = Math.max(0, Math.min(this.projects.length - 1, to))
-    if (at === from) return
-    const [p] = this.projects.splice(from, 1)
-    this.projects.splice(at, 0, p)
-    this.save()
+  renameProject(id: string, name: string): void {
+    const n = name.trim()
+    if (n) this.mapProject(id, (p) => ({ ...p, name: n }))
   }
 
-  /** 탭 순서 바꾸기: 대화를 beforeId 앞으로 (null이면 맨 뒤). 닫혀 보고함에만 남은 대화도 배열에 있으므로 자리 대신 ID로 */
-  moveConversation(projectId: string, conversationId: string, beforeId: string | null): void {
-    const project = this.get(projectId)
-    if (!project || conversationId === beforeId) return
-    const from = project.conversations.findIndex((c) => c.id === conversationId)
-    if (from < 0) return
-    const [conv] = project.conversations.splice(from, 1)
-    const at = beforeId ? project.conversations.findIndex((c) => c.id === beforeId) : -1
-    if (at < 0) project.conversations.push(conv)
-    else project.conversations.splice(at, 0, conv)
-    this.save()
+  /** 프로젝트 순서: beforeId 앞으로 (null이면 맨 뒤) */
+  moveProject(id: string, beforeId: string | null): void {
+    const p = this.project(id)
+    if (!p || id === beforeId) return
+    const rest = this.state.projects.filter((x) => x.id !== id)
+    const at = beforeId ? rest.findIndex((x) => x.id === beforeId) : -1
+    rest.splice(at < 0 ? rest.length : at, 0, p)
+    this.commit({ ...this.state, projects: rest })
   }
 
-  addConversation(projectId: string, extra: Partial<Conversation> = {}, id?: string): Conversation {
-    const project = this.get(projectId)
-    if (!project) throw new Error(`프로젝트 없음: ${projectId}`)
-    const conv = { ...this.newConversation(openConversations(project).length + 1), ...extra, ...(id ? { id } : {}) }
-    project.conversations.push(conv)
-    this.save()
-    return conv
+  select(id: string): void {
+    if (this.project(id) && this.state.activeProject !== id) this.commit({ ...this.state, activeProject: id })
   }
 
-  /**
-   * 대화를 닫고 옮겨 갈 대화 ID를 돌려준다 (보이는 대화 중 바로 다음 것, 없으면 앞의 것).
-   * 보관하지 않은 보고서가 있으면 지우지 않고 닫힘으로만 표시해 보고함에 남긴다. 보이는 대화가 없어지면 빈 대화를 만든다
-   */
-  closeConversation(projectId: string, conversationId: string): string {
-    const project = this.get(projectId)
-    if (!project) throw new Error(`프로젝트 없음: ${projectId}`)
-    const open = openConversations(project)
-    const i = open.findIndex((c) => c.id === conversationId)
-    const conv = open[i]
-    if (conv?.lastTask && !conv.lastTask.archived) conv.closedAt = Date.now()
-    else project.conversations = project.conversations.filter((c) => c.id !== conversationId)
-    const rest = openConversations(project)
-    if (rest.length === 0) {
-      const fresh = this.newConversation(project.conversations.length + 1)
-      project.conversations.push(fresh)
-      rest.push(fresh)
-    }
-    this.save()
-    return (rest[i] ?? rest[i - 1] ?? rest[0]).id
+  addTab(projectId: string, shell?: TerminalShell): TabDef | null {
+    if (!this.project(projectId)) return null
+    const tab: TabDef = { id: newId(), kind: 'shell', ...(shell ? { shell } : {}) }
+    this.commit({
+      activeProject: projectId,
+      projects: this.state.projects.map((p) => (p.id === projectId ? { ...p, tabs: [...p.tabs, tab], activeTab: tab.id } : p)),
+    })
+    return tab
   }
 
-  reopenConversation(projectId: string, conversationId: string): void {
-    const conv = this.getConversation(projectId, conversationId)
-    if (!conv?.closedAt) return
-    delete conv.closedAt
-    this.save()
+  closeTab(tabId: string): void {
+    const p = this.projectOfTab(tabId)
+    if (!p) return
+    const at = p.tabs.findIndex((t) => t.id === tabId)
+    const tabs = p.tabs.filter((t) => t.id !== tabId)
+    const activeTab = p.activeTab === tabId ? tabs[Math.min(at, tabs.length - 1)]?.id : p.activeTab
+    this.mapProject(p.id, (x) => ({ ...x, tabs, activeTab }))
   }
 
-  /** 보고서 저장. 닫힌 대화의 보고서가 보관되면 그 대화는 더 둘 이유가 없어 지운다. 지웠으면 true */
-  saveTask(projectId: string, conversationId: string, task: StoredTask): boolean {
-    const project = this.get(projectId)
-    const conv = project?.conversations.find((c) => c.id === conversationId)
-    if (!project || !conv) return false
-    if (conv.closedAt && task.archived) {
-      project.conversations = project.conversations.filter((c) => c.id !== conversationId)
-      this.save()
-      return true
-    }
-    conv.lastTask = task
-    this.save()
-    return false
+  selectTab(tabId: string): void {
+    const p = this.projectOfTab(tabId)
+    if (!p) return
+    if (p.activeTab === tabId && this.state.activeProject === p.id) return
+    this.commit({ activeProject: p.id, projects: this.state.projects.map((x) => (x.id === p.id ? { ...x, activeTab: tabId } : x)) })
   }
 
-  /** 작업 하나 = 대화 하나. 한 번도 보내지 않은 대화(isFresh)가 있으면 재사용하고 제목을 작업 문장으로 바꾼다 */
-  conversationForTask(projectId: string, text: string, isFresh: (conv: Conversation) => boolean): Conversation {
-    const project = this.get(projectId)
-    if (!project) throw new Error(`프로젝트 없음: ${projectId}`)
-    const reusable = openConversations(project).find((c) => !c.sessionId && !c.lastTask && isFresh(c))
-    const conv = reusable ?? this.newConversation(project.conversations.length + 1)
-    if (!reusable) project.conversations.push(conv)
-    // 다시 쓰는 빈 대화는 만들 때의 effort가 남아 있으므로 지금 기억한 값으로 맞춘다 (홈에서는 대화의 effort를 고르지 않는다)
-    else conv.effort = this.lastEffort
-    conv.title = draftTitle(text)
-    conv.titleSource = 'draft'
-    this.save()
-    return conv
+  renameTab(tabId: string, title: string): void {
+    const p = this.projectOfTab(tabId)
+    if (!p) return
+    const t = title.trim()
+    this.mapProject(p.id, (x) => ({ ...x, tabs: x.tabs.map((tab) => (tab.id === tabId ? { id: tab.id, kind: tab.kind, ...(tab.shell ? { shell: tab.shell } : {}), ...(t ? { title: t } : {}) } : tab)) }))
   }
 
-  updateConversation(projectId: string, conversationId: string, patch: Partial<Conversation>): void {
-    const conv = this.getConversation(projectId, conversationId)
-    if (!conv) return
-    Object.assign(conv, patch)
-    this.save()
+  /** 탭 순서: 같은 프로젝트 안에서 beforeId 앞으로 (null이면 맨 뒤) */
+  moveTab(tabId: string, beforeId: string | null): void {
+    const p = this.projectOfTab(tabId)
+    if (!p || tabId === beforeId) return
+    const tab = p.tabs.find((t) => t.id === tabId)!
+    const rest = p.tabs.filter((t) => t.id !== tabId)
+    const at = beforeId ? rest.findIndex((t) => t.id === beforeId) : -1
+    rest.splice(at < 0 ? rest.length : at, 0, tab)
+    this.mapProject(p.id, (x) => ({ ...x, tabs: rest }))
   }
 
-  /** 고른 effort를 다음 새 대화의 기본으로 기억한다. null(기본값으로)이면 잊는다 */
-  setLastEffort(effort: EffortLevel | null): void {
-    this.lastEffort = effort ?? undefined
-    writeJson(this.prefsFile, { lastEffort: this.lastEffort })
+  setTabShell(tabId: string, shell: TerminalShell): void {
+    const p = this.projectOfTab(tabId)
+    if (p) this.mapProject(p.id, (x) => ({ ...x, tabs: x.tabs.map((t) => (t.id === tabId ? { ...t, shell } : t)) }))
   }
-
-  private newConversation(n: number): Conversation {
-    return { id: randomUUID(), title: `대화 ${n}`, mode: 'auto', ...(this.lastEffort ? { effort: this.lastEffort } : {}) }
-  }
-
-  private save(): void {
-    writeJson(this.file, this.projects)
-    writeJson(this.quickFile, this.quickProject)
-  }
-}
-
-export function newConversationId(): string {
-  return randomUUID()
 }

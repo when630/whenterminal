@@ -126,7 +126,8 @@ export function App(): React.JSX.Element {
   }, [project?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => window.api.onOpenSettings(() => setSettingsOpen(true)), [])
-  // 드롭다운 창의 등장·퇴장 (메인 window.ts가 부른다): 위에서 내려오며 나타나고, 짧게 올라가며 사라진다
+  // 창의 등장·퇴장 (메인 window.ts가 부른다). 드롭다운이 미끄러지지 못할 때는 위에서 내려오며·짧게 올라가며,
+  // 일반 창은 메인이 창 밝기를 바꾸는 동안 안 내용이 조금 커지며 나타나고 조금 작아지며 사라진다 (CSS는 motion.css)
   useEffect(() => {
     const root = (): HTMLElement | null => document.querySelector('.app')
     const offEnter = window.api.onWindowEnter(({ slide }) => {

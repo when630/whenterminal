@@ -67,9 +67,12 @@ export function useTheme(s: Settings): void {
     const paint = (): void => {
       const theme = s.theme === 'system' ? (mq.matches ? 'fog-dark' : 'fog') : s.theme
       document.documentElement.dataset.theme = theme
+      // 강조색: lime은 기본이라 속성을 뗀다
+      if (s.accent && s.accent !== 'lime') document.documentElement.dataset.accent = s.accent
+      else delete document.documentElement.dataset.accent
     }
     paint()
     mq.addEventListener('change', paint)
     return () => mq.removeEventListener('change', paint)
-  }, [s.theme])
+  }, [s.theme, s.accent])
 }

@@ -26,6 +26,10 @@ export type ActionId =
   | 'splitToggle'
   | 'paneLeft'
   | 'paneRight'
+  | 'prevCommand'
+  | 'nextCommand'
+  | 'copyOutput'
+  | 'rerunCommand'
 
 export type ActionScope = 'system' | 'app'
 
@@ -52,6 +56,11 @@ export const ACTIONS: ActionDef[] = [
   { id: 'splitToggle', label: 'Split view on / off', scope: 'app', default: 'Ctrl+Alt+V' },
   { id: 'paneLeft', label: 'Split view: focus left', scope: 'app', default: 'Ctrl+Alt+H' },
   { id: 'paneRight', label: 'Split view: focus right', scope: 'app', default: 'Ctrl+Alt+L' },
+  // 셸 통합이 있는 셸에서만 (명령 위치를 셸이 알려 준다)
+  { id: 'prevCommand', label: 'Jump to previous command', scope: 'app', default: 'Ctrl+Shift+K' },
+  { id: 'nextCommand', label: 'Jump to next command', scope: 'app', default: 'Ctrl+Shift+J' },
+  { id: 'copyOutput', label: 'Copy last command output', scope: 'app', default: 'Ctrl+Shift+Y' },
+  { id: 'rerunCommand', label: 'Run last command again', scope: 'app', default: 'Ctrl+Alt+R' },
   { id: 'find', label: 'Find in terminal', scope: 'app', default: 'Ctrl+Shift+F' },
   { id: 'toggleMode', label: 'Dropdown ↔ window', scope: 'app', default: 'Ctrl+Alt+Enter' },
   { id: 'toggleSidebar', label: 'Show / hide sidebar', scope: 'app', default: 'Ctrl+Alt+B' },
@@ -80,6 +89,14 @@ export function toAccelerator(binding: string): string {
 
 export type ThemeChoice = 'system' | 'fog' | 'fog-dark'
 
+/** 강조색 (whencode와 같은 셋). 테마와 따로 --lime·--on-lime·--accent·--sel만 바꾼다 */
+export type Accent = 'lime' | 'sky' | 'violet'
+export const ACCENTS: { id: Accent; label: string }[] = [
+  { id: 'lime', label: 'Lime' },
+  { id: 'sky', label: 'Sky' },
+  { id: 'violet', label: 'Violet' },
+]
+
 export const THEMES: { id: ThemeChoice; label: string }[] = [
   { id: 'system', label: 'System' },
   { id: 'fog', label: 'Fog' },
@@ -92,6 +109,9 @@ export const THEME_BG: Record<Exclude<ThemeChoice, 'system'>, string> = { fog: '
 export interface Settings {
   version: 1
   theme: ThemeChoice
+  accent: Accent
+  /** 셸 통합(OSC 133): pwsh·bash·zsh가 명령 시작·끝·종료 코드를 알린다 */
+  shellIntegration: boolean
   /** 새 셸 탭의 기본 셸 */
   terminalShell: TerminalShell
   /** 앱을 켤 때의 창 모양 */
@@ -119,6 +139,8 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   version: 1,
   theme: 'system',
+  accent: 'lime',
+  shellIntegration: true,
   terminalShell: 'auto',
   startMode: 'dropdown',
   dropdownWidth: 76,

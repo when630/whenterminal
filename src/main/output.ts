@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { copyFileSync, existsSync, readFileSync } from 'node:fs'
 import { tailLines } from '@shared/text'
 
 /**
@@ -41,5 +42,26 @@ export function killTree(pid: number): void {
     execFileSync('taskkill.exe', ['/T', '/F', '/PID', String(pid)], { timeout: 3000, windowsHide: true, stdio: 'ignore' })
   } catch {
     // 이미 끝났다
+  }
+}
+
+/**
+ * 앱 데이터 JSON 읽기. 깨져 있으면(손으로 고치다 실수 등) 옆에 `<이름>.broken-<시각>`으로 남기고 undefined.
+ * 그냥 기본값으로 시작하면 다음 저장 때 깨진 파일을 덮어써 원래 내용(프로젝트 목록 등)을 잃는다
+ */
+export function readJson(file: string): unknown {
+  if (!existsSync(file)) return undefined
+  const text = readFileSync(file, 'utf8')
+  try {
+    return JSON.parse(text)
+  } catch (err) {
+    const keep = `${file}.broken-${new Date().toISOString().replace(/[:.]/g, '-')}`
+    try {
+      copyFileSync(file, keep)
+      console.warn(`[data] ${file}을 읽지 못해 ${keep}로 남겼어요: ${err instanceof Error ? err.message : String(err)}`)
+    } catch {
+      // 남기지 못해도 시작은 한다
+    }
+    return undefined
   }
 }

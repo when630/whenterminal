@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ACTIONS, DEFAULT_KEYMAP, DROPDOWN_HEIGHT, DROPDOWN_WIDTH, effectiveKeymap, THEMES, type ActionId, type Settings } from '@shared/keymap'
+import { ACCENTS, ACTIONS, DEFAULT_KEYMAP, DROPDOWN_HEIGHT, DROPDOWN_WIDTH, effectiveKeymap, THEMES, type ActionId, type Settings } from '@shared/keymap'
 import type { AppInfo, McpInfo, McpLogEntry, ShellOption, SshHost, SshHostDef, UpdateState } from '@shared/types'
 import { eventToBinding, formatBinding, IS_MAC } from './keys'
 import { BrandMark, CopyIcon, EditIcon, GlobeIcon, PlusIcon, XIcon } from './icons'
@@ -152,8 +152,14 @@ export function SettingsScreen({ section: initial, settings, info, update, onClo
                   <Row title="Theme" note="System이면 OS의 밝게·어둡게를 따라가요">
                     <Seg value={settings.theme} options={THEMES} onChange={(theme) => void set({ theme })} />
                   </Row>
+                  <Row title="Accent" note="고른 것·지금 볼 것·주 버튼의 색 (when 시리즈와 같은 셋)">
+                    <Seg value={settings.accent} options={ACCENTS} onChange={(accent) => void set({ accent })} />
+                  </Row>
                   <Row title="Default shell" note="새 셸 탭이 이 셸로 떠요. 탭의 셸 이름을 눌러 바꿔도 이 값이 바뀌어요">
                     {shells ? <Seg value={settings.terminalShell} options={shells.map((s) => ({ id: s.id, label: s.label }))} onChange={(terminalShell) => void set({ terminalShell })} /> : <span className="muted">셸을 찾는 중…</span>}
+                  </Row>
+                  <Row title="Shell integration" note="pwsh·bash·zsh가 명령 시작·끝·종료 코드를 알려 줘요 (명령 끝남·실패 표시, 명령 사이 이동·출력 복사, MCP 종료 코드). 프로필은 그대로 읽고 표시만 덧붙여요. 새로 띄우는 셸부터">
+                    <Switch on={settings.shellIntegration} label="셸 통합" onChange={(shellIntegration) => void set({ shellIntegration })} />
                   </Row>
                   <Row title="Open at login" note="로그인하면 창 없이 트레이에서 시작해요">
                     <Switch on={settings.openAtLogin} label="로그인할 때 열기" onChange={(openAtLogin) => void set({ openAtLogin })} />

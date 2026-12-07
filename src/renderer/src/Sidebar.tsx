@@ -85,7 +85,7 @@ export function Sidebar({ state, metas, services, armedRemove, onSelectProject, 
                     {tabTitle(t, metas[t.id])}
                   </span>
                   {t.kind === 'services' && p.services.length > 0 && <span className={`dot ${worstDot(p.services.map((x) => services[x.id]))}`} />}
-                  {metas[t.id]?.done && <span className="dot lime" />}
+                  {metas[t.id]?.done && <span className={`dot ${metas[t.id]?.failed ? 'warn' : 'lime'}`} />}
                   {t.by === 'mcp' && <span className="meta">MCP</span>}
                   {metas[t.id]?.exited !== undefined && <span className="meta">{t.kind === 'ssh' ? 'DISCONNECTED' : 'EXITED'}</span>}
                 </button>

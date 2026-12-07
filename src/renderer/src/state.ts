@@ -1,0 +1,65 @@
+import { useEffect, useState } from 'react'
+import { DEFAULT_SETTINGS, effectiveKeymap, type Keymap, type Settings } from '@shared/keymap'
+import type { AppInfo, AppState, UpdateState, WindowMode } from '@shared/types'
+
+// 메인이 들고 있는 상태(프로젝트·탭·설정·창 모양)를 렌더러에서 구독한다. 바꾸기는 모두 window.api로 메인에 보내고 바뀐 값을 받는다
+
+export function useAppState(): AppState | null {
+  const [state, setState] = useState<AppState | null>(null)
+  useEffect(() => {
+    void window.api.getState().then(setState)
+    return window.api.onState(setState)
+  }, [])
+  return state
+}
+
+export function useSettings(): Settings {
+  const [s, setS] = useState<Settings>(DEFAULT_SETTINGS)
+  useEffect(() => {
+    void window.api.getSettings().then(setS)
+    return window.api.onSettings(setS)
+  }, [])
+  return s
+}
+
+export function useKeymap(s: Settings): Keymap {
+  return effectiveKeymap(s.keymap)
+}
+
+export function useMode(): WindowMode {
+  const [mode, setMode] = useState<WindowMode>('dropdown')
+  useEffect(() => {
+    void window.api.windowMode().then(setMode)
+    return window.api.onMode(setMode)
+  }, [])
+  return mode
+}
+
+export function useAppInfo(): AppInfo | null {
+  const [info, setInfo] = useState<AppInfo | null>(null)
+  useEffect(() => void window.api.appInfo().then(setInfo), [])
+  return info
+}
+
+export function useUpdate(): UpdateState | null {
+  const [u, setU] = useState<UpdateState | null>(null)
+  useEffect(() => {
+    void window.api.updateState().then(setU)
+    return window.api.onUpdate(setU)
+  }, [])
+  return u
+}
+
+/** 설정의 테마를 :root[data-theme]에 (System이면 OS 밝게·어둡게를 따라간다) */
+export function useTheme(s: Settings): void {
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const paint = (): void => {
+      const theme = s.theme === 'system' ? (mq.matches ? 'fog-dark' : 'fog') : s.theme
+      document.documentElement.dataset.theme = theme
+    }
+    paint()
+    mq.addEventListener('change', paint)
+    return () => mq.removeEventListener('change', paint)
+  }, [s.theme])
+}

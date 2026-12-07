@@ -3,11 +3,30 @@
 개인용 상주 터미널 데스크톱 앱. 전역 키로 내려오는 키보드 중심 터미널에 프로젝트별 셸 탭·서비스 탭(늘 켜 두는 프로세스)·SSH 탭을 두고, MCP 서버로 외부 에이전트가 터미널을 읽고 쓰게 한다. 앱 안에 AI는 없다. 기획: `docs/기획서_v1.0.md`.
 
 - 2026-12-07에 저장소를 비우고 다시 시작했다. 이전 앱(Claude 에이전트 앱, 기능은 whenchat으로 옮겨 감)의 코드는 태그 `v0.59.1`에 있다. 가져올 파일 목록은 기획서 8장. 꺼낼 때는 `git show v0.59.1:<경로>`
-- 지금 단계: 결정 반영 끝(기획서 10장), 화면 시안(https://claude.ai/artifact/SjXXwYsn1mpsQyV5w9isME)을 확인한 뒤 M1(뼈대)을 시작한다. 버전은 0.1.0부터
+- 지금 단계: M1(뼈대) — 창(드롭다운·일반)·전역 키·트레이·프로젝트·셸 탭·셸 고르기·찾기·링크·복사·설정·FOG 밝게/어둡게·자동 업데이트. 화면 시안: https://claude.ai/artifact/SjXXwYsn1mpsQyV5w9isME. 버전은 0.1.0부터
 
 ## 명령
 
-아직 없음 (M1에서 electron-vite로 만든다)
+- `npm run dev` — 개발 실행 (데이터 폴더 `%APPDATA%\whenterminal-dev`, 설치판과 섞이지 않음)
+- `npm run typecheck` — main/preload(`tsconfig.node.json`) + renderer(`tsconfig.web.json`)
+- `npm run build` — `out/`으로 빌드
+- `npm run icon` — `build/icon.svg` → 설치 파일·창·트레이 아이콘 (`scripts/render-icon.cjs`)
+- `npm run dist:win` / `dist:mac` — 설치 파일 (`release/`)
+- 임시 데이터로 띄우기: 환경 변수 `WT_USER_DATA=<폴더>` (테스트·데모용, `terminal.json`·`settings.json`을 미리 넣어 둔다)
+
+## 구조
+
+- `src/shared/types.ts` — 공용 타입·IPC 채널. 새 IPC는 여기 → `src/main/index.ts` → `src/shared/api.ts`(렌더러가 보는 모양) → `src/preload/index.ts` 순서로
+- `src/shared/keymap.ts` — 동작(`ACTIONS`)·기본 키·설정 타입. 앱 키는 Ctrl+Shift / Ctrl+Alt / Ctrl+Tab만 (Ctrl+글자는 셸 것)
+- `src/main/index.ts` — 앱 시작·IPC·전역 호출 키·트레이·macOS 메뉴
+- `src/main/window.ts` — 창 하나를 두 모양으로: 드롭다운(커서가 있는 화면 위쪽 가운데, 늘 위, 작업 표시줄에서 빼고, 높이는 렌더러 아래 손잡이) / 일반 창(자리는 `window.json`). 숨기기는 포커스를 원래 창에 돌려주는 `hide()` 한 곳
+- `src/main/store.ts` — `userData/terminal.json`: 프로젝트·탭 구성만 (셸 출력은 저장하지 않음). Home 프로젝트(`HOME_PROJECT_ID`)는 지울 수 없다
+- `src/main/pty.ts` — 탭 하나 = node-pty 셸 하나(tabId). 셸 찾기(`availableShells`), 끝 20만 자 버퍼(렌더러를 새로 고치면 다시 그림, M2 MCP `read_tab`도 여기서). Windows는 `taskkill /T /F`로 끝낸다
+- `src/main/settings.ts` — `userData/settings.json`. `version: 1`이 없으면 이전 에이전트 앱 설정으로 보고 셸·로그인 실행·작업 표시줄만 옮긴다
+- `src/main/updater.ts` — 같은 저장소에 이전 앱 릴리즈(v0.1.0~v0.59.1)가 있어 `isUpdate`가 그 범위를 업데이트로 치지 않는다
+- `src/renderer/src/terminals.ts` — 탭마다 xterm 화면 하나(탭을 옮겨도 다시 붙임), 명령 끝남 감지(셸 통합 없이 Enter → 0.8초 잠잠 + 프롬프트), 링크(Ctrl+클릭), 복사·붙여넣기, 앱 키는 셸로 보내지 않음. 떠 있는 창(`role="dialog"`)이 열려 있으면 터미널이 포커스를 가져가지 않는다
+- `src/renderer/src/App.tsx` — 앱 키 처리(캡처 단계, `actionFor`)·배치·팔레트 항목. 두 번 눌러야 하는 동작은 `confirmTwice`(3초)
+- 스타일: `styles/tokens.css`(FOG 토큰) · `base.css` · `app.css`(배치·부품)
 
 ## 규칙 (이전 앱에서 이어받음)
 

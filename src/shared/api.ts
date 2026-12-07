@@ -54,6 +54,10 @@ export interface Api {
   sshSetTag: (alias: string, tag: string) => Promise<void>
 
   onServiceState: (cb: (s: ServiceState) => void) => Off
+  onWindowEnter: (cb: () => void) => Off
+  onWindowLeave: (cb: () => void) => Off
+  windowPainted: () => void
+  windowLeft: () => void
   onMcpLogged: (cb: (e: McpLogEntry) => void) => Off
   onPtyData: (cb: (tabId: string, data: string) => void) => Off
   onPtyExit: (cb: (tabId: string, code: number) => void) => Off

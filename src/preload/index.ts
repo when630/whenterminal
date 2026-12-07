@@ -60,6 +60,10 @@ const api: Api = {
   sshRemoveHost: (alias) => ipcRenderer.invoke(IPC.sshRemoveHost, alias),
   sshSetTag: (alias, tag) => ipcRenderer.invoke(IPC.sshSetTag, alias, tag),
   onServiceState: (cb) => on(IPC.serviceState, cb),
+  onWindowEnter: (cb) => on(IPC.windowEnter, cb),
+  onWindowLeave: (cb) => on(IPC.windowLeave, cb),
+  windowPainted: () => ipcRenderer.send(IPC.windowPainted),
+  windowLeft: () => ipcRenderer.send(IPC.windowLeft),
   onMcpLogged: (cb) => on(IPC.mcpLogged, cb),
 
   onPtyData: (cb: (tabId: string, data: string) => void): Off => on(IPC.ptyData, cb),

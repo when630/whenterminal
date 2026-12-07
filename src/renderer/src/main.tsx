@@ -12,6 +12,7 @@ import '@fontsource/cascadia-code/500.css'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/app.css'
+import './styles/motion.css'
 import './window-shown'
 
 createRoot(document.getElementById('root')!).render(

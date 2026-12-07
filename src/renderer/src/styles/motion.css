@@ -1,0 +1,240 @@
+/*
+ * 움직임 (when 시리즈: whencode·whencommand·whenchat에서 가져온 말투). 값은 tokens.css의 --ease-*·--t-*.
+ * - 나타남: --t-in + --ease-out (위에서 조금 내려오거나 조금 커지며)
+ * - 사라짐: --t-out + --ease-soft, 열 때보다 짧게. 나가는 요소는 .leaving (motion.ts usePresence)
+ * - 상태 색: --t-fast + --ease-io
+ * - 고른 표시가 옮겨 가는 것은 글라이드(motion.ts useGlide), 줄 순서가 바뀌는 것은 FLIP(useFlip)
+ * - 반복은 transform·opacity만, 주기 1.6s
+ * 퇴장 keyframe은 등장 keyframe을 reverse로 다시 쓰지 않고 따로 둔다 (끝난 애니메이션의 방향만 바뀌어 바로 사라진다)
+ * 움직임 줄이기는 base.css가 모든 animation·transition을 1ms·1회로
+ */
+
+/* ── 글라이드 ── */
+.glide-host {
+  isolation: isolate;
+}
+.motion-glide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.glide-hide {
+  background-color: transparent !important;
+  box-shadow: none !important;
+  transition: none !important;
+}
+.glide-snap {
+  transition: none !important;
+}
+
+/* ── 상태 색 ── */
+.tab,
+.row,
+.ibtn,
+.btn,
+.seg button {
+  transition:
+    background-color var(--t-fast) var(--ease-io),
+    color var(--t-fast) var(--ease-io),
+    border-color var(--t-fast) var(--ease-io),
+    box-shadow var(--t-fast) var(--ease-io);
+}
+.st,
+.dot,
+.pill {
+  transition:
+    background-color var(--t-fast) var(--ease-io),
+    color var(--t-fast) var(--ease-io),
+    box-shadow var(--t-fast) var(--ease-io);
+}
+/* 서비스가 뜨는 중·다시 띄우는 중: 살아 있다는 맥동 */
+.dot.busy {
+  animation: pulse 1.6s var(--ease-io) infinite;
+}
+@keyframes pulse {
+  50% {
+    transform: scale(0.85);
+    opacity: 0.45;
+  }
+}
+
+/* 스위치 손잡이: 짧게 미끄러진다 */
+.switch::after {
+  transition:
+    transform var(--t-fast) var(--ease-out),
+    background-color var(--t-fast) var(--ease-io);
+}
+.switch {
+  transition: background-color var(--t-fast) var(--ease-io), border-color var(--t-fast) var(--ease-io);
+}
+
+/* ── 덮개 + 떠 있는 창 (팔레트·서비스 폼) ── */
+.scrim {
+  animation: fade-in var(--t-fade) var(--ease-soft);
+}
+.scrim.leaving {
+  animation: fade-out var(--t-out) var(--ease-soft) forwards !important;
+  pointer-events: none;
+}
+.pop {
+  transform-origin: 50% 0;
+  animation: pop-in var(--t-in) var(--ease-out);
+}
+.pop.leaving {
+  animation: pop-out var(--t-out) var(--ease-soft) forwards !important;
+  pointer-events: none;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-8px) scale(0.96);
+  }
+}
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.97);
+  }
+}
+
+/* ── 설정 층: 조금 커지며 나타나고, 묶음을 바꾸면 본문이 4px 올라오며 ── */
+.settings {
+  animation: layer-in var(--t-in) var(--ease-out);
+}
+.settings.leaving {
+  animation: layer-out var(--t-out) var(--ease-soft) forwards !important;
+  pointer-events: none;
+}
+.settings .inner {
+  animation: swap-in var(--t-in) var(--ease-out);
+}
+@keyframes layer-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+}
+@keyframes layer-out {
+  to {
+    opacity: 0;
+    transform: scale(0.99);
+  }
+}
+@keyframes swap-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* ── 펼치는 목록 (셸 고르기): 누른 칸 쪽에서 자라난다. 닫으면 바로 사라진다 ── */
+.menu {
+  transform-origin: 0 0;
+  animation: menu-in 220ms var(--ease-out);
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.94);
+  }
+}
+
+/* ── 찾기 줄 ── */
+.find {
+  animation: drop-in var(--t-fade) var(--ease-out);
+}
+.find.leaving {
+  animation: drop-out var(--t-out) var(--ease-soft) forwards !important;
+  pointer-events: none;
+}
+@keyframes drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes drop-out {
+  to {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+/* ── 아래 줄 안내: 아래에서 올라오고, 사라질 때는 짧게 ── */
+.flash {
+  animation: rise-in var(--t-in) var(--ease-out);
+}
+.flash.leaving {
+  animation: fade-out var(--t-out) var(--ease-soft) forwards !important;
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* ── 셸이 끝났을 때 안내 상자 (가운데 정렬이라 translateX를 같이) ── */
+.term-exit {
+  animation: exit-in var(--t-fade) var(--ease-out);
+}
+@keyframes exit-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px) scale(0.99);
+  }
+}
+
+/* ── 분할: 옆 칸이 조금 커지며 나타난다. 폭은 움직이지 않는다 (xterm이 프레임마다 다시 맞춰진다) ── */
+.panes > .pane-slot.idle {
+  animation: grow-in var(--t-move) var(--ease-out);
+}
+@keyframes grow-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+/* ── 서비스 경고 줄 ── */
+.svc-alert {
+  animation: drop-in var(--t-fade) var(--ease-out);
+}
+
+/* ── 드롭다운 창: 위에서 내려오며 나타나고(whencommand panel-in), 숨을 때는 짧게 올라가며 사라진다 ── */
+.app.dropdown.entering {
+  transform-origin: 50% 0;
+  animation: panel-in 280ms
+    linear(0, 0.069, 0.219, 0.392, 0.555, 0.692, 0.799, 0.879, 0.934, 0.97, 0.992, 1.004, 1.009, 1.011, 1.011, 1.009, 1.007, 1.005, 1.004, 1.002, 1.001, 1.001, 1, 1, 1);
+}
+.app.dropdown.leaving-window {
+  transform-origin: 50% 0;
+  animation: panel-out 150ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  pointer-events: none;
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
+@keyframes panel-out {
+  to {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}

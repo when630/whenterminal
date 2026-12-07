@@ -211,6 +211,11 @@ export const IPC = {
   navigate: 'app:navigate',
   openSettings: 'app:open-settings',
   serviceState: 'service:state',
+  /** 드롭다운 창 등장·퇴장 (메인 → 렌더러, 렌더러는 painted·left로 답한다) */
+  windowEnter: 'window:enter',
+  windowLeave: 'window:leave',
+  windowPainted: 'window:painted',
+  windowLeft: 'window:left',
   mcpLogged: 'mcp:logged',
 } as const
 

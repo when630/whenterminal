@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ACTIONS, THEMES, type ActionId } from '@shared/keymap'
 import { HOME_PROJECT_ID, serviceTermId, type BranchInfo, type ShellOption, type SshHost, type TabDef } from '@shared/types'
 import { useAppInfo, useAppState, useKeymap, useMode, useServiceStates, useSettings, useTheme, useUpdate } from './state'
+import { motionOn, usePresence } from './motion'
 import { actionFor } from './keys'
 import { disposeTab, focusTab, jumpCommand, lastOutput, rerunLast, setActiveTab, setKeymap, setNamer, useTabMetas } from './terminals'
 import { Header, tabTitle } from './Header'
@@ -43,6 +44,10 @@ export function App(): React.JSX.Element {
   const [branch, setBranch] = useState<BranchInfo | null>(null)
   const [shells, setShells] = useState<ShellOption[]>([])
   const [addingService, setAddingService] = useState(false)
+  // 닫을 때 짧게 사라지도록 마지막 모습을 잠시 붙잡는다 (팔레트·설정·아래 줄 안내)
+  const pal = usePresence(palette)
+  const sett = usePresence(settingsOpen)
+  const fl = usePresence(flash)
 
   const project = state?.projects.find((p) => p.id === state.activeProject) ?? state?.projects[0]
   const tab = project?.tabs.find((t) => t.id === project.activeTab) ?? project?.tabs[0]
@@ -121,6 +126,39 @@ export function App(): React.JSX.Element {
   }, [project?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => window.api.onOpenSettings(() => setSettingsOpen(true)), [])
+  // 드롭다운 창의 등장·퇴장 (메인 window.ts가 부른다): 위에서 내려오며 나타나고, 짧게 올라가며 사라진다
+  useEffect(() => {
+    const root = (): HTMLElement | null => document.querySelector('.app')
+    const offEnter = window.api.onWindowEnter(() => {
+      const el = root()
+      if (el) {
+        el.classList.remove('leaving-window', 'entering')
+        if (motionOn()) {
+          void el.offsetWidth
+          el.classList.add('entering')
+          const end = (e: AnimationEvent): void => {
+            if (e.target !== el) return
+            el.classList.remove('entering')
+            el.removeEventListener('animationend', end)
+          }
+          el.addEventListener('animationend', end)
+        }
+      }
+      // 첫 장면을 그린 뒤 창을 보이게 한다
+      requestAnimationFrame(() => requestAnimationFrame(() => window.api.windowPainted()))
+    })
+    const offLeave = window.api.onWindowLeave(() => {
+      const el = root()
+      if (!el || !motionOn()) return window.api.windowLeft()
+      el.classList.remove('entering')
+      el.classList.add('leaving-window')
+      setTimeout(() => window.api.windowLeft(), 150)
+    })
+    return () => {
+      offEnter()
+      offLeave()
+    }
+  }, [])
   useEffect(
     () =>
       window.api.onNavigate((tabId) => {
@@ -301,12 +339,12 @@ export function App(): React.JSX.Element {
       run: () => void window.api.selectProject(p.id),
     }))
     const addItem: PaletteItem = { id: 'action:addProject', group: 'Projects', label: 'Add project…', keys: keymap.addProject, icon: <PlusIcon className="ico sm" />, run: addProject }
-    if (palette === 'projects') return [...projectItems, addItem]
+    if (pal.item === 'projects') return [...projectItems, addItem]
     const sshItems: PaletteItem[] = [
       ...hosts.map((h) => ({
         id: `ssh:${h.alias}`,
         group: 'SSH',
-        label: `${palette === 'ssh' ? '' : 'SSH · '}${h.alias}${h.tag ? `  ${h.tag}` : ''}`,
+        label: `${pal.item === 'ssh' ? '' : 'SSH · '}${h.alias}${h.tag ? `  ${h.tag}` : ''}`,
         detail: `${h.line}${h.source === 'config' ? ' · ~/.ssh/config' : ''}`,
         icon: <GlobeIcon className="ico sm" />,
         run: () => {
@@ -324,7 +362,7 @@ export function App(): React.JSX.Element {
         },
       },
     ]
-    if (palette === 'ssh') return sshItems
+    if (pal.item === 'ssh') return sshItems
     const tabItems: PaletteItem[] = state.projects.flatMap((p) =>
       p.tabs.map((t) => ({
         id: `tab:${t.id}`,
@@ -382,7 +420,7 @@ export function App(): React.JSX.Element {
       run: () => void window.api.setSettings({ theme: t.id }),
     }))
     return [...tabItems, ...projectItems, addItem, ...serviceItems, ...sshItems, ...actionItems, ...shellItems, ...themeItems]
-  }, [state, metas, keymap, palette, shells, svcStates, project, hosts, split, tab]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state, metas, keymap, pal.item, shells, svcStates, project, hosts, split, tab]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 드롭다운 아래 가장자리를 끌어 높이를 바꾼다
   const onGrip = (down: React.MouseEvent): void => {
@@ -528,7 +566,11 @@ export function App(): React.JSX.Element {
               </button>
             )
           })}
-        {flash && <span className={`flash ${flash.bad ? 'bad' : ''}`}>{flash.text}</span>}
+        {fl.item && (
+          <span key={fl.item.text} className={`flash ${fl.item.bad ? 'bad' : ''} ${fl.leaving ? 'leaving' : ''}`}>
+            {fl.item.text}
+          </span>
+        )}
         <span className="sp" />
         {(update?.status === 'available' || update?.status === 'ready') && (
           <button type="button" className="st sel" onClick={() => setSettingsOpen(true)}>
@@ -540,18 +582,22 @@ export function App(): React.JSX.Element {
         </button>
       </footer>
       {mode === 'dropdown' && <div className="grip" onMouseDown={onGrip} title="끌어서 높이를 바꿔요" />}
-      {palette && (
+      {pal.item && (
         <Palette
+          key={pal.gen}
           items={paletteItems}
-          placeholder={palette === 'projects' ? 'Switch project' : palette === 'ssh' ? 'Connect SSH host' : 'Type a command, tab or project'}
+          leaving={pal.leaving}
+          placeholder={pal.item === 'projects' ? 'Switch project' : pal.item === 'ssh' ? 'Connect SSH host' : 'Type a command, tab or project'}
           onClose={() => {
             setPalette(null)
             refocus()
           }}
         />
       )}
-      {settingsOpen && (
+      {sett.item && (
         <SettingsScreen
+          key={sett.gen}
+          leaving={sett.leaving}
           section={settingsSection}
           settings={settings}
           info={info}

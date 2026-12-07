@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatBinding } from './keys'
 import { SearchIcon } from './icons'
+import { useGlide } from './motion'
 
 // 명령 팔레트: 동작·프로젝트·탭·셸·테마를 이름으로 찾아 실행한다. 줄 오른쪽에 같은 일을 하는 단축키를 보인다(키를 익히는 곳).
 // 프로젝트 고르기(Switch project)도 같은 창에 프로젝트 묶음만 보인다
@@ -33,7 +34,7 @@ function saveRecent(id: string): void {
   }
 }
 
-export function Palette({ items, placeholder, onClose }: { items: PaletteItem[]; placeholder: string; onClose: () => void }): React.JSX.Element {
+export function Palette({ items, placeholder, onClose, leaving = false }: { items: PaletteItem[]; placeholder: string; onClose: () => void; leaving?: boolean }): React.JSX.Element {
   const [q, setQ] = useState('')
   const [index, setIndex] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
@@ -54,6 +55,8 @@ export function Palette({ items, placeholder, onClose }: { items: PaletteItem[];
   }, [q, items])
 
   useEffect(() => setIndex(0), [q])
+  // 고른 줄 표시가 미끄러진다 (찾는 글을 바꾸면 미끄러지지 않고 맨 위에서 새로)
+  useGlide(listRef, index, '.row.hi', { group: q })
   useEffect(() => {
     listRef.current?.querySelector('.hi')?.scrollIntoView({ block: 'nearest' })
   }, [index])
@@ -67,6 +70,7 @@ export function Palette({ items, placeholder, onClose }: { items: PaletteItem[];
   }
 
   const onKey = (e: React.KeyboardEvent): void => {
+    if (leaving) return
     const ctrl = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey
     const step = e.key === 'ArrowDown' || (ctrl && (e.code === 'KeyN' || e.code === 'KeyJ')) ? 1 : e.key === 'ArrowUp' || (ctrl && (e.code === 'KeyP' || e.code === 'KeyK')) ? -1 : 0
     if (step) setIndex((i) => (shown.length ? (i + step + shown.length) % shown.length : 0))
@@ -80,8 +84,8 @@ export function Palette({ items, placeholder, onClose }: { items: PaletteItem[];
   let lastGroup = ''
   return (
     <>
-      <div className="scrim" onMouseDown={onClose} />
-      <div className="pop" role="dialog" aria-label="명령 팔레트" data-keys-own="true">
+      <div className={`scrim ${leaving ? 'leaving' : ''}`} onMouseDown={leaving ? undefined : onClose} />
+      <div className={`pop ${leaving ? 'leaving' : ''}`} role="dialog" aria-label="명령 팔레트" data-keys-own="true">
         <div style={{ padding: '12px 12px 4px' }}>
           <label className="field">
             <SearchIcon />

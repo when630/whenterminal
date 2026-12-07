@@ -63,6 +63,28 @@ export const HomeIcon = svg(
   </>,
 )
 export const PaletteIcon = svg(<path d="M4 6h16M4 12h10M4 18h7" />)
+export const ActivityIcon = svg(<path d="M22 12h-4l-3 9L9 3l-3 9H2" />)
+export const PlayIcon = svg(<polygon points="6 4 20 12 6 20 6 4" />)
+export const StopIcon = svg(<rect x="5" y="5" width="14" height="14" rx="2" />)
+export const RestartIcon = svg(
+  <>
+    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+    <path d="M3 3v5h5" />
+  </>,
+)
+export const EditIcon = svg(<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />)
+export const CopyIcon = svg(
+  <>
+    <rect x="9" y="9" width="13" height="13" rx="2" />
+    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+  </>,
+)
+export const AlertIcon = svg(
+  <>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M12 8v4M12 16h.01" />
+  </>,
+)
 
 /** 앱 표시: 먹색 틀 + 안개색 ⌄ + 라임 _ (build/icon.svg와 같은 모양) */
 export function BrandMark({ size = 22 }: { size?: number }): React.JSX.Element {

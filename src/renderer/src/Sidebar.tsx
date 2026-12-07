@@ -1,14 +1,16 @@
 import { useState } from 'react'
-import { HOME_PROJECT_ID, type AppState } from '@shared/types'
+import { HOME_PROJECT_ID, type AppState, type ServiceState } from '@shared/types'
 import type { TabMeta } from './terminals'
 import { tabTitle } from './Header'
-import { HomeIcon, PlusIcon, SettingsIcon, TerminalIcon, XIcon } from './icons'
+import { worstDot } from './services-ui'
+import { ActivityIcon, HomeIcon, PlusIcon, SettingsIcon, TerminalIcon, XIcon } from './icons'
 
 // 일반 창의 왼쪽: 프로젝트 목록. 지금 프로젝트는 아래에 탭을 펼친다. 줄을 끌어다 놓아 순서를 바꾼다
 
-export function Sidebar({ state, metas, armedRemove, onSelectProject, onSelectTab, onRemoveProject, onMoveProject, onAddProject, onSettings }: {
+export function Sidebar({ state, metas, services, armedRemove, onSelectProject, onSelectTab, onRemoveProject, onMoveProject, onAddProject, onSettings }: {
   state: AppState
   metas: Record<string, TabMeta>
+  services: Record<string, ServiceState>
   armedRemove: string | null
   onSelectProject: (id: string) => void
   onSelectTab: (id: string) => void
@@ -26,6 +28,7 @@ export function Sidebar({ state, metas, armedRemove, onSelectProject, onSelectTa
       {state.projects.map((p) => {
         const on = p.id === state.activeProject
         const done = p.tabs.some((t) => metas[t.id]?.done)
+        const svc = worstDot(p.services.map((x) => services[x.id]))
         const home = p.id === HOME_PROJECT_ID
         return (
           <div key={p.id}>
@@ -55,7 +58,7 @@ export function Sidebar({ state, metas, armedRemove, onSelectProject, onSelectTa
               }}
               onClick={() => onSelectProject(p.id)}
             >
-              {home ? <HomeIcon className="ico sm" /> : <span className={`dot ${done ? 'lime' : 'off'}`} />}
+              {home ? <HomeIcon className="ico sm" /> : <span className={`dot ${svc === 'bad' ? 'bad' : done ? 'lime' : svc === 'off' ? 'off' : svc}`} />}
               <span className="name">{p.name}</span>
               {!home && (
                 <span
@@ -77,10 +80,11 @@ export function Sidebar({ state, metas, armedRemove, onSelectProject, onSelectTa
             {on &&
               p.tabs.map((t) => (
                 <button key={t.id} type="button" className="row sub" onClick={() => onSelectTab(t.id)} aria-current={t.id === p.activeTab}>
-                  <TerminalIcon className="ico sm" />
+                  {t.kind === 'services' ? <ActivityIcon className="ico sm" /> : <TerminalIcon className="ico sm" />}
                   <span className="name" style={{ color: t.id === p.activeTab ? 'var(--text)' : undefined }}>
                     {tabTitle(t, metas[t.id])}
                   </span>
+                  {t.kind === 'services' && p.services.length > 0 && <span className={`dot ${worstDot(p.services.map((x) => services[x.id]))}`} />}
                   {metas[t.id]?.done && <span className="dot lime" />}
                   {metas[t.id]?.exited !== undefined && <span className="meta">EXITED</span>}
                 </button>

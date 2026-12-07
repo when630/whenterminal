@@ -121,7 +121,7 @@ function ShellPicker({ tab, meta }: { tab: TabDef; meta: TabMeta | undefined }):
   )
 }
 
-function FindBar({ tabId, onClose }: { tabId: string; onClose: () => void }): React.JSX.Element {
+export function FindBar({ tabId, onClose }: { tabId: string; onClose: () => void }): React.JSX.Element {
   const [q, setQ] = useState('')
   const [result, setResult] = useState<{ index: number; count: number } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)

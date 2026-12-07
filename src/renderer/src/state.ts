@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { DEFAULT_SETTINGS, effectiveKeymap, type Keymap, type Settings } from '@shared/keymap'
-import type { AppInfo, AppState, UpdateState, WindowMode } from '@shared/types'
+import type { AppInfo, AppState, ServiceState, UpdateState, WindowMode } from '@shared/types'
 
 // 메인이 들고 있는 상태(프로젝트·탭·설정·창 모양)를 렌더러에서 구독한다. 바꾸기는 모두 window.api로 메인에 보내고 바뀐 값을 받는다
 
@@ -39,6 +39,16 @@ export function useAppInfo(): AppInfo | null {
   const [info, setInfo] = useState<AppInfo | null>(null)
   useEffect(() => void window.api.appInfo().then(setInfo), [])
   return info
+}
+
+/** 서비스 상태 (id별). 정의에 없는(아직 한 번도 안 띄운) 서비스는 없을 수 있다 → stopped로 본다 */
+export function useServiceStates(): Record<string, ServiceState> {
+  const [map, setMap] = useState<Record<string, ServiceState>>({})
+  useEffect(() => {
+    void window.api.serviceStates().then((list) => setMap((m) => ({ ...Object.fromEntries(list.map((s) => [s.id, s])), ...m })))
+    return window.api.onServiceState((s) => setMap((m) => ({ ...m, [s.id]: s })))
+  }, [])
+  return map
 }
 
 export function useUpdate(): UpdateState | null {

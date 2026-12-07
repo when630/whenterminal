@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
 import { ACTIONS, DEFAULT_KEYMAP, DROPDOWN_HEIGHT, DROPDOWN_WIDTH, effectiveKeymap, THEMES, type ActionId, type Settings } from '@shared/keymap'
-import type { AppInfo, ShellOption, UpdateState } from '@shared/types'
+import type { AppInfo, McpInfo, ShellOption, UpdateState } from '@shared/types'
 import { eventToBinding, formatBinding, IS_MAC } from './keys'
-import { BrandMark, XIcon } from './icons'
+import { BrandMark, CopyIcon, XIcon } from './icons'
 
 // 설정: 창을 꽉 채우는 층. Esc로 닫는다. OS 기본 고르기(<select>)·체크박스 대신 앱 부품(칸 고르기·스위치)만 쓴다
 
-type Section = 'general' | 'window' | 'shortcuts' | 'about'
+type Section = 'general' | 'window' | 'shortcuts' | 'mcp' | 'about'
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'general', label: 'General' },
   { id: 'window', label: 'Window' },
   { id: 'shortcuts', label: 'Shortcuts' },
+  { id: 'mcp', label: 'MCP' },
   { id: 'about', label: 'About' },
 ]
 const SECTION_KEY = 'wt-settings-section'
@@ -157,6 +158,9 @@ export function SettingsScreen({ settings, info, update, onClose }: { settings: 
                   <Row title="Notify when a long command finishes" note="10초 넘게 돈 명령이 끝났는데 그 탭을 보고 있지 않으면 알려요">
                     <Switch on={settings.notifyDone} label="명령 끝남 알림" onChange={(notifyDone) => void set({ notifyDone })} />
                   </Row>
+                  <Row title="Notify when a service fails" note="서비스가 오류 패턴에 걸리거나 CRASHED가 되면 알려요">
+                    <Switch on={settings.notifyServices} label="서비스 알림" onChange={(notifyServices) => void set({ notifyServices })} />
+                  </Row>
                   {info?.platform === 'win32' && (
                     <Row title="Hide from taskbar" note="일반 창도 작업 표시줄에 버튼을 두지 않아요 (드롭다운은 늘 숨겨요)">
                       <Switch on={settings.hideTaskbar} label="작업 표시줄에서 숨기기" onChange={(hideTaskbar) => void set({ hideTaskbar })} />
@@ -219,6 +223,8 @@ export function SettingsScreen({ settings, info, update, onClose }: { settings: 
               </>
             )}
 
+            {section === 'mcp' && <McpSection />}
+
             {section === 'about' && (
               <>
                 <div>
@@ -265,4 +271,58 @@ function updateNote(u: UpdateState | null): string {
     default:
       return u.autoInstall ? '새 버전을 스스로 받아 설치해요' : '새 버전이 있으면 릴리즈 페이지로 안내해요'
   }
+}
+
+const MCP_TOOLS: [string, string][] = [
+  ['list_projects', '프로젝트와 탭·서비스 수'],
+  ['list_tabs', '셸 탭 목록 (셸이 떠 있는지)'],
+  ['read_tab', '셸 탭의 최근 출력. cursor로 새로 나온 것만'],
+  ['list_services', '서비스 상태·다시 띄운 횟수·오류 패턴에 걸린 줄'],
+  ['service_logs', '서비스 로그. grep으로 거르기'],
+]
+
+function McpSection(): React.JSX.Element {
+  const [mcp, setMcp] = useState<McpInfo | null>(null)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => void window.api.mcpInfo().then(setMcp), [])
+  const copy = (): void => {
+    if (!mcp) return
+    void navigator.clipboard.writeText(mcp.command).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    })
+  }
+  return (
+    <>
+      <div>
+        <h1>MCP</h1>
+        <p className="lead">Claude Code·whenchat 같은 에이전트가 이 앱의 셸 탭과 서비스를 읽어요. 앱이 켜져 있을 때만 동작하고, 지금은 읽기만 해요.</p>
+      </div>
+      <div className="set-group">
+        <Row title="Register in Claude Code" note="터미널에서 한 번 실행하면 모든 폴더에서 써요. 이미 등록했다면 claude mcp remove --scope user whenterminal 뒤에 다시">
+          <button type="button" className="btn sm" onClick={copy} disabled={!mcp}>
+            <CopyIcon className="ico sm" />
+            {copied ? 'Copied' : 'Copy command'}
+          </button>
+        </Row>
+        {mcp && (
+          <div className="field mono" style={{ height: 'auto', padding: '10px 12px', fontSize: 12, wordBreak: 'break-all', userSelect: 'text', color: 'var(--text2)' }}>
+            {mcp.command}
+          </div>
+        )}
+        {mcp && !mcp.ready && <div className="set-error">서버 파일이 아직 없어요. 개발 실행이면 npm run build가 out/mcp/server.cjs를 만들어요.</div>}
+        <Row title="Bridge" note="MCP 서버가 앱에 묻는 길 (127.0.0.1, 토큰은 앱을 켤 때마다 새로)">
+          <span className={`st ${mcp?.port ? 'ok' : 'bad'}`}>{mcp?.port ? `ON :${mcp.port}` : 'OFF'}</span>
+        </Row>
+      </div>
+      <div className="set-group">
+        <div className="ghead" style={{ paddingLeft: 0 }}>Tools</div>
+        {MCP_TOOLS.map(([name, note]) => (
+          <Row key={name} title={name} note={note}>
+            <span className="st">READ</span>
+          </Row>
+        ))}
+      </div>
+    </>
+  )
 }

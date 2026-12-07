@@ -4,18 +4,14 @@ import { dirname, join } from 'node:path'
 import electronUpdater from 'electron-updater'
 import type { UpdateState } from '@shared/types'
 
-// 자동 업데이트: GitHub 릴리즈(공개 저장소)를 본다. 이전 에이전트 앱(v0.59.1)의 updater.ts에서 가져왔다.
+// 자동 업데이트: GitHub 릴리즈(공개 저장소)를 본다. 이전 에이전트 앱(커밋 5d48a33)의 updater.ts에서 가져왔다.
 // - Windows 설치판(NSIS): electron-updater가 latest.yml을 읽어 받고, 재시작(또는 종료) 때 설치
 // - 그 밖(Windows zip, macOS 임시 서명): 새 릴리즈만 알아채고 릴리즈 페이지로 안내
-//
-// 같은 저장소에 이전 에이전트 앱의 릴리즈(v0.1.0 ~ v0.59.1)가 남아 있다. 새 앱은 0.1.0부터 시작하므로
-// 그 릴리즈를 '새 버전'으로 보고 받으면 에이전트 앱으로 되돌아간다. LEGACY 범위의 버전은 업데이트로 치지 않는다
+// 이전 앱의 릴리즈(v0.1.0~v0.59.1)는 2026-12-07에 모두 지웠다
 
 const REPO = 'when630/WHENTERMINAL'
 const FIRST_CHECK_MS = 15_000
 const CHECK_EVERY_MS = 4 * 60 * 60 * 1000
-/** 이전 에이전트 앱의 마지막 버전. 새 앱이 이 버전을 넘기 전까지 이 버전 이하의 릴리즈는 업데이트가 아니다 */
-const LEGACY_LAST = '0.59.1'
 
 /** NSIS로 설치한 앱에만 제거 프로그램이 실행 파일 옆에 있다 (zip을 푼 앱에는 없음) */
 function isNsisInstall(): boolean {
@@ -30,13 +26,6 @@ function isNewer(latest: string, current: string): boolean {
   const b = parts(current)
   for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
   return false
-}
-
-/** 업데이트로 받을 버전인가: 지금보다 새롭고, 지금 버전이 아직 이전 앱 범위 안이면 이전 앱의 릴리즈는 뺀다 */
-export function isUpdate(latest: string, current: string): boolean {
-  if (!isNewer(latest, current)) return false
-  const legacy = !isNewer(latest, LEGACY_LAST)
-  return !(legacy && !isNewer(current, LEGACY_LAST))
 }
 
 export class Updater {
@@ -102,26 +91,21 @@ export class Updater {
     if (!res.ok) throw new Error(`GitHub 응답 ${res.status}`)
     const rel = (await res.json()) as { tag_name: string; html_url: string }
     const latest = rel.tag_name.replace(/^v/, '')
-    if (isUpdate(latest, this.state.current)) this.set({ status: 'available', latest, url: rel.html_url })
+    if (isNewer(latest, this.state.current)) this.set({ status: 'available', latest, url: rel.html_url })
     else this.set({ status: 'latest', latest: this.state.current })
   }
 
   private wireAutoUpdater(): void {
     const u = this.autoUpdater
-    // 받기 전에 이전 앱의 릴리즈인지 본다 (update-available에서 직접 받는다)
-    u.autoDownload = false
+    u.autoDownload = true
     u.autoInstallOnAppQuit = true
-    // 릴리즈 피드의 맨 위 정식 버전을 바로 쓴다 (/releases/latest 페이지가 504로 막힌 적이 있다, 2026-11-09)
+    // 릴리즈 피드의 맨 위 정식 버전을 바로 쓴다 (/releases/latest 페이지가 504로 막힌 적이 있다, 2026-11-09).
+    // 사전 릴리즈를 내면 그게 바로 업데이트로 잡힌다 — 사전 릴리즈를 쓰려면 이 설정부터 바꿀 것
     u.allowPrerelease = true
     u.logger = null
-    u.on('update-available', (info) => {
-      if (!isUpdate(info.version, this.state.current)) {
-        this.set({ status: 'latest', latest: this.state.current })
-        return
-      }
-      this.set({ status: 'downloading', latest: info.version, percent: 0, url: `https://github.com/${REPO}/releases/tag/v${info.version}` })
-      void u.downloadUpdate().catch((err: unknown) => this.set({ status: 'error', error: err instanceof Error ? err.message : String(err) }))
-    })
+    u.on('update-available', (info) =>
+      this.set({ status: 'downloading', latest: info.version, percent: 0, url: `https://github.com/${REPO}/releases/tag/v${info.version}` }),
+    )
     u.on('update-not-available', () => this.set({ status: 'latest', latest: this.state.current }))
     u.on('download-progress', (p) => this.set({ status: 'downloading', percent: Math.round(p.percent) }))
     u.on('update-downloaded', (info) => this.set({ status: 'ready', latest: info.version, percent: 100 }))

@@ -23,7 +23,7 @@
 - `src/main/store.ts` — `userData/terminal.json`: 프로젝트·탭 구성만 (셸 출력은 저장하지 않음). Home 프로젝트(`HOME_PROJECT_ID`)는 지울 수 없다
 - `src/main/pty.ts` — 탭 하나 = node-pty 셸 하나(tabId). 셸 찾기(`availableShells`), 끝 20만 자 버퍼(렌더러를 새로 고치면 다시 그림, M2 MCP `read_tab`도 여기서). Windows는 `taskkill /T /F`로 끝낸다
 - `src/main/settings.ts` — `userData/settings.json`. `version: 1`이 없으면 이전 에이전트 앱 설정으로 보고 셸·로그인 실행·작업 표시줄만 옮긴다
-- `src/main/updater.ts` — 같은 저장소에 이전 앱 릴리즈(v0.1.0~v0.59.1)가 있어 `isUpdate`가 그 범위를 업데이트로 치지 않는다
+- `src/main/updater.ts` — GitHub 릴리즈 자동 업데이트(Windows 설치판은 받아서 설치, 나머지는 릴리즈 페이지 안내). `allowPrerelease = true`라 사전 릴리즈를 내면 바로 업데이트로 잡힌다. 이전 앱의 릴리즈·태그(v0.1.0~v0.59.1)는 2026-12-07에 모두 지웠다
 - `src/renderer/src/terminals.ts` — 탭마다 xterm 화면 하나(탭을 옮겨도 다시 붙임), 명령 끝남 감지(셸 통합 없이 Enter → 0.8초 잠잠 + 프롬프트), 링크(Ctrl+클릭), 복사·붙여넣기, 앱 키는 셸로 보내지 않음. 떠 있는 창(`role="dialog"`)이 열려 있으면 터미널이 포커스를 가져가지 않는다
 - `src/renderer/src/App.tsx` — 앱 키 처리(캡처 단계, `actionFor`)·배치·팔레트 항목. 두 번 눌러야 하는 동작은 `confirmTwice`(3초)
 - 스타일: `styles/tokens.css`(FOG 토큰) · `base.css` · `app.css`(배치·부품)

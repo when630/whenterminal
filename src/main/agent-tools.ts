@@ -1,10 +1,12 @@
 import type { Settings } from '@shared/keymap'
 import { PROMPT_END, toLines } from '@shared/text'
 import type { McpLogEntry, Project, ServiceDef, TabDef, TerminalShell } from '@shared/types'
+import { existsSync, statSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import type { Ctx, PostRoute } from './bridge'
 import type { PtyManager } from './pty'
 import type { ServiceManager } from './services'
-import type { ProjectStore } from './store'
+import { sanitizeService, type ProjectStore } from './store'
 
 // MCP 쓰기 도구 (로컬 통로의 POST 길). 안전장치:
 // - 설정 MCP의 'Run commands and control services'가 꺼져 있으면 모두 거절 (기본 꺼짐)
@@ -12,6 +14,7 @@ import type { ProjectStore } from './store'
 // - 사람이 최근 5초 안에 친 탭에는 넣지 않는다: run_command는 같은 프로젝트에 새 탭을 열어 거기서 돌리고, send_keys는 거절
 // - MCP가 연 탭은 TabDef.by='mcp'(탭에 MCP 표시)이고, 사람이 보고 있는 탭·프로젝트를 바꾸지 않는다
 // - 한 일은 모두 MCP 기록에 남는다 (설정 MCP 화면, 아래 줄 안내)
+// - add_project·add_service도 같은 설정을 따른다 (서비스 명령은 셸 명령과 같으므로). 프로젝트 폴더는 지우거나 만들지 않는다
 // 명령이 끝났는지: 셸 통합(OSC 133)이 있는 셸(pwsh·bash·zsh)은 D 표시(+ 다음 프롬프트의 B)로 보고 종료 코드도 받는다.
 // 표시가 없는 셸(cmd·WSL·SSH 원격)은 추측: 출력이 0.8초 잠잠하고 마지막 줄이 프롬프트면 끝, 종료 코드는 null
 
@@ -240,6 +243,74 @@ export function agentRoutes(d: Deps): Record<string, PostRoute> {
       if (!d.ptys.isAlive(t.id)) throw new Error('그 탭의 셸이 떠 있지 않아요')
       d.ptys.writeAgent(t.id, (text ?? '').replace(/\r?\n/g, '\r') + (key ? KEYS[key] : ''))
       return logged(ctx, 'send_keys', label, detail, 'ok', { tab: t.id, sent: true, cursor: d.ptys.total(t.id) })
+    },
+
+    '/add-project': async (b, ctx) => {
+      requireWrite()
+      const path = str(b.path)
+      if (!path || !isAbsolute(path)) throw new Error('path는 프로젝트 폴더의 절대 경로예요')
+      if (!existsSync(path) || !statSync(path).isDirectory()) throw new Error(`폴더가 없어요: ${path}`)
+      const before = d.store.projectByPath(path)
+      const p = d.store.addProject(path, { select: false, name: str(b.name) })
+      const result = { project: p.id, name: p.name, path: p.path, created: !before, ...(before ? { note: '이미 있는 프로젝트예요' } : {}) }
+      return logged(ctx, 'add_project', p.name, p.path, 'ok', result, before ? '이미 있음' : undefined)
+    },
+
+    '/add-service': async (b, ctx) => {
+      requireWrite()
+      const p = d.findProject(str(b.project))
+      if (!p) throw new Error('project가 필요해요 (list_projects의 이름·id, 또는 add_project로 먼저 더하세요)')
+      const name = str(b.name)
+      const cmd = typeof b.cmd === 'string' ? b.cmd.replace(/\r?\n/g, ' ').trim() : ''
+      if (!name || !cmd) throw new Error('name과 cmd가 필요해요')
+      const cwd = str(b.cwd)
+      if (cwd) {
+        const full = isAbsolute(cwd) ? cwd : join(p.path, cwd)
+        if (!existsSync(full) || !statSync(full).isDirectory()) throw new Error(`폴더가 없어요: ${full}`)
+      }
+      const port = b.port === undefined || b.port === null ? undefined : Number(b.port)
+      if (port !== undefined && !(Number.isInteger(port) && port > 0 && port < 65536)) throw new Error('port는 1~65535 정수예요')
+      const errorPattern = str(b.errorPattern)
+      if (errorPattern) {
+        try {
+          new RegExp(errorPattern, 'i')
+        } catch {
+          throw new Error(`errorPattern이 정규식이 아니에요: ${errorPattern}`)
+        }
+      }
+      const restart = b.restart === undefined ? undefined : str(b.restart)
+      if (restart !== undefined && restart !== 'never' && restart !== 'on-crash') throw new Error('restart는 never·on-crash 중 하나예요')
+      // 같은 이름이 있으면 그것을 고친다 (다시 불러도 겹치지 않게)
+      const existing = p.services.find((s) => s.name.toLowerCase() === name.toLowerCase())
+      const def = sanitizeService({
+        ...(existing ?? {}),
+        name,
+        cmd,
+        cwd,
+        env: b.env && typeof b.env === 'object' ? b.env : existing?.env,
+        port: port ?? (b.port === null ? undefined : existing?.port),
+        autostart: typeof b.autostart === 'boolean' ? b.autostart : (existing?.autostart ?? false),
+        restart: restart ?? existing?.restart ?? 'on-crash',
+        errorPattern: errorPattern ?? existing?.errorPattern,
+      })
+      if (!def) throw new Error('서비스 정의가 올바르지 않아요')
+      d.store.saveService(p.id, def)
+      d.store.ensureServicesTab(p.id)
+      if (b.start === true) {
+        const status = d.services.state(def.id).status
+        if (status === 'running' || status === 'starting' || status === 'restarting') d.services.restart(def.id)
+        else d.services.start(def.id)
+      }
+      const result = {
+        service: def.id,
+        name: def.name,
+        project: p.name,
+        created: !existing,
+        definition: { cmd: def.cmd, cwd: def.cwd ?? null, port: def.port ?? null, restart: def.restart, autostart: def.autostart, errorPattern: def.errorPattern ?? null, env: Object.keys(def.env ?? {}) },
+        status: d.services.state(def.id).status,
+        ...(b.start === true ? { hint: 'list_services로 RUNNING이 됐는지, service_logs로 로그를 보세요' } : {}),
+      }
+      return logged(ctx, 'add_service', `${p.name} / ${def.name}`, def.cmd, 'ok', result, existing ? '이미 있던 서비스를 고침' : undefined)
     },
 
     '/service': async (b, ctx) => {

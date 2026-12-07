@@ -301,6 +301,8 @@ const MCP_TOOLS: [string, string, 'READ' | 'WRITE'][] = [
   ['send_keys', '돌고 있는 프로그램에 글자·키 (y/n, Ctrl+C)', 'WRITE'],
   ['open_tab', 'MCP 셸 탭 열기 (보고 있는 탭은 그대로)', 'WRITE'],
   ['start/stop/restart_service', '서비스 켜고 끄기', 'WRITE'],
+  ['add_project', '폴더를 프로젝트로 더하기 (보고 있는 프로젝트는 그대로)', 'WRITE'],
+  ['add_service', '서비스 정의하기 (같은 이름이면 고침, 바로 켜기)', 'WRITE'],
 ]
 
 const RESULT_CLASS: Record<McpLogEntry['result'], string> = { ok: 'ok', 'new-tab': 'warn', timeout: 'warn', blocked: 'bad', error: 'bad' }
@@ -350,7 +352,7 @@ function McpSection({ settings, set }: { settings: Settings; set: (patch: Partia
         <Row title="Read tabs and services" note="늘 켜져 있어요 (출력·로그·상태를 읽기만)">
           <span className="st ok">ON</span>
         </Row>
-        <Row title="Run commands and control services" note="run_command·send_keys·open_tab·서비스 켜고 끄기. 사람이 5초 안에 친 탭에는 넣지 않고 새 탭을 열어요">
+        <Row title="Run commands and control services" note="run_command·send_keys·open_tab·서비스 켜고 끄기·프로젝트와 서비스 더하기. 사람이 5초 안에 친 탭에는 넣지 않고 새 탭을 열어요">
           <Switch on={settings.mcpWrite} label="쓰기 허용" onChange={(mcpWrite) => set({ mcpWrite })} />
         </Row>
         <Row title="Allow writes to SSH tabs" note="원격 서버에 명령이 가요. 꼭 필요할 때만 켜세요">

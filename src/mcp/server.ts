@@ -9,7 +9,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import * as z from 'zod/v4'
 
-const VERSION = '0.4.1'
+const VERSION = '0.5.0'
 const TIMEOUT_MS = 10_000
 /** run_command·wait_for_* 최대 기다리기 (초) */
 const RUN_MAX_S = 600

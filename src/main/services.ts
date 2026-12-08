@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { connect } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import { stripAnsi } from '@shared/text'
+import { levelMatcher } from '@shared/log-level'
 import type { ServiceDef, ServiceState } from '@shared/types'
 import { killTree, OutputLog } from './output'
 import type { ProjectStore } from './store'
@@ -15,6 +16,8 @@ import type { ProjectStore } from './store'
 // - restart: on-crash면 사람이 끄지 않았는데 끝났을 때 1·5·15초 간격으로 세 번까지 다시 띄우고, 그래도 끝나면 CRASHED.
 //   60초 넘게 잘 돌면 횟수를 0으로 되돌린다
 // - 오류 패턴(대소문자 무시)이 출력 줄에 나오면 alert. 보면(clearAlert) 지운다. 알림은 alert가 없을 때 처음 걸린 한 번만
+//   (경고에서 오류로 올라가면 한 번 더). 판정은 @shared/log-level: 'WARN … error'처럼 경고 표시가 오류 표시보다 앞에 오는 줄은
+//   경고라 설정 serviceAlertWarnings가 켜져 있을 때만 alert
 // - 앱을 끄면 모두 끈다
 
 const LOG_LIMIT = 1_000_000
@@ -45,6 +48,8 @@ export class ServiceManager {
     private readonly emitData: (serviceId: string, data: string) => void,
     /** 오류 패턴에 처음 걸렸거나 CRASHED가 됐을 때 (알림) */
     private readonly onTrouble: (serviceId: string, title: string, body: string) => void,
+    /** 경고 줄도 alert로 올릴지 (설정) */
+    private readonly alertWarnings: () => boolean = () => false,
   ) {}
 
   /** 앱을 켤 때: autostart인 서비스를 띄운다 */
@@ -184,18 +189,18 @@ export class ServiceManager {
     const text = run.partial + d
     const lines = text.split(/\r?\n/)
     run.partial = (lines.pop() ?? '').slice(-2000)
-    let re: RegExp
-    try {
-      re = new RegExp(def.errorPattern, 'i')
-    } catch {
-      return
-    }
+    const levelOf = levelMatcher(def.errorPattern)
+    const warnings = this.alertWarnings()
     for (const raw of lines) {
       const line = stripAnsi(raw).replace(/\r/g, '').trim()
-      if (!line || !re.test(line)) continue
-      const first = !this.state(serviceId).alert
-      this.set(serviceId, { alert: { line: line.slice(0, 500), at: Date.now() } })
-      if (first) this.onTrouble(serviceId, `SERVICE ERROR · ${def.name}`, line.slice(0, 200))
+      const level = line ? levelOf(line) : null
+      if (!level || (level === 'warn' && !warnings)) continue
+      const prev = this.state(serviceId).alert
+      // 오류가 떠 있으면 경고로 덮지 않는다
+      if (prev?.level !== 'warn' && prev && level === 'warn') continue
+      this.set(serviceId, { alert: { line: line.slice(0, 500), at: Date.now(), level } })
+      // 알림은 처음 한 번, 그리고 경고에서 오류로 올라갈 때 한 번 더
+      if (!prev || (prev.level === 'warn' && level === 'error')) this.onTrouble(serviceId, `${level === 'error' ? 'SERVICE ERROR' : 'SERVICE WARNING'} · ${def.name}`, line.slice(0, 200))
     }
   }
 

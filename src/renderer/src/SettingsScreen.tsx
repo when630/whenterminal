@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { SOFT, useGlide } from './motion'
+import { useGlide } from './motion'
+import { Seg } from './Seg'
 import { ACCENTS, ACTIONS, DEFAULT_KEYMAP, DROPDOWN_HEIGHT, DROPDOWN_WIDTH, effectiveKeymap, THEMES, type ActionId, type Settings } from '@shared/keymap'
 import type { AppInfo, McpInfo, McpLogEntry, ShellOption, SshHost, SshHostDef, UpdateState } from '@shared/types'
 import { eventToBinding, formatBinding, IS_MAC } from './keys'
@@ -21,21 +22,6 @@ const SECTION_KEY = 'wt-settings-section'
 
 function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (v: boolean) => void }): React.JSX.Element {
   return <button type="button" role="switch" aria-checked={on} aria-label={label} className={`switch ${on ? 'on' : ''}`} onClick={() => onChange(!on)} />
-}
-
-function Seg<T extends string>({ value, options, onChange }: { value: T; options: { id: T; label: string }[]; onChange: (v: T) => void }): React.JSX.Element {
-  // 고른 칸의 알약이 옆으로 미끄러진다 (whendesk 탭 알약과 같은 길이·곡선)
-  const ref = useRef<HTMLDivElement>(null)
-  useGlide(ref, value, 'button.on', { duration: 260, easing: SOFT })
-  return (
-    <div className="seg" role="radiogroup" ref={ref}>
-      {options.map((o) => (
-        <button key={o.id} type="button" role="radio" aria-checked={o.id === value} className={o.id === value ? 'on' : ''} onClick={() => onChange(o.id)}>
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
 }
 
 function Row({ title, note, children }: { title: string; note?: string; children: React.ReactNode }): React.JSX.Element {
@@ -176,6 +162,9 @@ export function SettingsScreen({ section: initial, settings, info, update, onClo
                   </Row>
                   <Row title="Notify when a service fails" note="서비스가 오류 패턴에 걸리거나 CRASHED가 되면 알려요">
                     <Switch on={settings.notifyServices} label="서비스 알림" onChange={(notifyServices) => void set({ notifyServices })} />
+                  </Row>
+                  <Row title="Alert on service warnings" note="끄면 경고 줄(WARN이 error보다 앞에 오는 줄)은 로그에 색만 붙이고 알리지 않아요">
+                    <Switch on={settings.serviceAlertWarnings} label="서비스 경고도 알리기" onChange={(serviceAlertWarnings) => void set({ serviceAlertWarnings })} />
                   </Row>
                   {info?.platform === 'win32' && (
                     <Row title="Hide from taskbar" note="일반 창도 작업 표시줄에 버튼을 두지 않아요 (드롭다운은 늘 숨겨요)">

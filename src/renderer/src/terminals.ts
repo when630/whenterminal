@@ -7,6 +7,7 @@ import '@xterm/xterm/css/xterm.css'
 import { DEFAULT_KEYMAP, type Keymap } from '@shared/keymap'
 import type { PtyInfo } from '@shared/types'
 import { PROMPT_END } from '@shared/text'
+import { isNote, levelMatcher, passes, plainLine, type LogFilter, type LogLevel } from '@shared/log-level'
 import { applyMark, enterPressed, failed, guessing, initialCmdState, parseMark, quietSettled, type CmdState, type Done } from '@shared/osc133'
 import { actionFor, IS_MAC } from './keys'
 import { onWindowShown } from './window-shown'
@@ -31,6 +32,8 @@ export interface TabMeta {
   integrated?: boolean
   /** 셸을 띄우지 못했다 */
   error?: string
+  /** 서비스 로그 거르기 (서비스 화면만) */
+  logFilter?: LogFilter
 }
 
 interface Entry {
@@ -54,6 +57,21 @@ interface Entry {
   quiet?: ReturnType<typeof setTimeout>
   /** 서비스 로그를 받아 오는 중: 그동안 온 출력은 받아 올 로그에 이미 들어 있다 (메인→렌더러 메시지는 순서대로 온다) */
   loading?: boolean
+  /** 서비스 로그: 오류·경고 줄 색과 거르기 */
+  log?: LogView
+}
+
+interface LogView {
+  pattern?: string
+  match: (line: string) => LogLevel | null
+  filter: LogFilter
+  /** 수준을 다 본 곳 (다음 논리 줄의 시작) */
+  scan?: IMarker
+  scanTimer?: ReturnType<typeof setTimeout>
+  /** 거르는 중 아직 줄바꿈이 안 온 끝 조각 */
+  partial: string
+  /** 다시 그리기 차례: 빠르게 두 번 바꾸면 마지막 것만 그린다 */
+  gen: number
 }
 
 const entries = new Map<string, Entry>()
@@ -147,6 +165,7 @@ function wire(): void {
   window.api.onPtyData((tabId, data) => {
     const e = entries.get(tabId)
     if (!e || e.loading) return
+    if (e.log) return writeLog(e, data)
     e.term.write(data)
     if (guessing(e.cmd)) watchQuiet(e)
   })
@@ -355,7 +374,7 @@ function entryOf(tabId: string): Entry {
   // allowProposedApi: 찾기 결과 강조(decorations)에 필요
   // 서비스 로그는 파이프 출력이라 \n만 온다: convertEol로 줄 처음으로 돌려 그린다. 커서도 깜빡이지 않게
   const svc = isService(tabId)
-  const term = new Terminal({ fontFamily: font, fontSize: 13, lineHeight: 1.25, cursorBlink: !svc, convertEol: svc, scrollback: svc ? 20000 : 10000, theme, allowProposedApi: true, ...(svc ? {} : { overviewRulerWidth: 8 }) })
+  const term = new Terminal({ fontFamily: font, fontSize: 13, lineHeight: 1.25, cursorBlink: !svc, convertEol: svc, scrollback: svc ? 20000 : 10000, theme, allowProposedApi: true, overviewRulerWidth: 8 })
   const fit = new FitAddon()
   const search = new SearchAddon()
   term.loadAddon(fit)
@@ -365,6 +384,10 @@ function entryOf(tabId: string): Entry {
   el.className = 'term-xterm'
   el.dataset.terminal = tabId
   const entry: Entry = { tabId, term, fit, search, el, opened: false, started: false, typed: '', cmd: initialCmdState(), commands: [] }
+  if (svc) {
+    const pref = logPrefs.get(tabId) ?? { filter: 'all' }
+    entry.log = { pattern: pref.pattern, match: levelMatcher(pref.pattern), filter: pref.filter, partial: '', gen: 0 }
+  }
   if (!document.fonts.check(`13px ${font}`)) applyFont(entry, font)
   term.registerLinkProvider({ provideLinks: (y, cb) => cb(pathLinks(entry, y)) })
   // 셸 통합 표시 (OSC 133). 화면에는 아무것도 그리지 않는다
@@ -414,10 +437,7 @@ async function start(e: Entry): Promise<void> {
   e.started = true
   if (isService(e.tabId)) {
     // 지금까지의 로그를 그리고 이어서 받는다 (서비스는 꺼져 있어도 기록이 남는다)
-    e.loading = true
-    const text = await window.api.serviceBuffer(e.tabId.slice(SVC.length))
-    e.loading = false
-    e.term.write(text)
+    await loadLog(e)
     return
   }
   try {
@@ -502,6 +522,7 @@ export function disposeTab(tabId: string): void {
   const e = entries.get(tabId)
   if (!e) return
   if (e.quiet) clearTimeout(e.quiet)
+  if (e.log?.scanTimer) clearTimeout(e.log.scanTimer)
   e.term.dispose()
   e.el.remove()
   entries.delete(tabId)
@@ -531,4 +552,134 @@ export function onFindResults(tabId: string, cb: (r: { index: number; count: num
 
 export function clearFind(tabId: string): void {
   entries.get(tabId)?.search.clearDecorations()
+}
+
+// ── 서비스 로그: 오류·경고 줄 색과 거르기 ──
+// 색은 로그 글자를 바꾸지 않고 xterm decoration으로 얹는다 (MCP service_logs는 원문 그대로).
+// 다 그려진 줄(커서 줄 앞)만 논리 줄(접힌 줄을 이어 붙임) 단위로 읽어 판정한다.
+// 거르기는 xterm이 줄을 숨기지 못하므로, 메인의 출력 기록을 받아 맞는 줄만 다시 그리고 이어서 오는 줄도 맞는 것만 붙인다
+
+const logPrefs = new Map<string, { pattern?: string; filter: LogFilter }>()
+const FILTER_NOTE: Record<Exclude<LogFilter, 'all'>, string> = { warn: '오류·경고 줄만 보여요', error: '오류 줄만 보여요' }
+/** 거르는 중 줄바꿈 없이 쌓이는 조각(진행 막대 등)의 한도 */
+const PARTIAL_MAX = 10_000
+
+/** 서비스의 오류 패턴을 알려 준다. 바뀌었으면 로그를 다시 그려 색을 새로 붙인다 */
+export function setServiceLog(serviceId: string, errorPattern: string | undefined): void {
+  const tabId = SVC + serviceId
+  const pref = logPrefs.get(tabId) ?? { filter: 'all' as LogFilter }
+  if (pref.pattern === errorPattern && logPrefs.has(tabId)) return
+  logPrefs.set(tabId, { ...pref, pattern: errorPattern })
+  const e = entries.get(tabId)
+  if (!e?.log || e.log.pattern === errorPattern) return
+  e.log.pattern = errorPattern
+  e.log.match = levelMatcher(errorPattern)
+  if (e.started) void loadLog(e)
+}
+
+/** 서비스 로그 거르기를 바꾼다 */
+export function setLogFilter(serviceId: string, filter: LogFilter): void {
+  const tabId = SVC + serviceId
+  logPrefs.set(tabId, { ...(logPrefs.get(tabId) ?? {}), filter })
+  setMeta(tabId, { logFilter: filter })
+  const e = entries.get(tabId)
+  if (!e?.log || e.log.filter === filter) return
+  e.log.filter = filter
+  if (e.started) void loadLog(e)
+}
+
+/** 지금까지의 로그를 받아 처음부터 그린다 (서비스는 꺼져 있어도 기록이 남는다) */
+async function loadLog(e: Entry): Promise<void> {
+  const v = e.log
+  if (!v) return
+  const gen = ++v.gen
+  e.loading = true
+  let text = ''
+  try {
+    text = await window.api.serviceBuffer(e.tabId.slice(SVC.length))
+  } catch {
+    // 기록을 못 받아도 이어서 오는 출력은 그린다
+  }
+  if (v.gen !== gen) return
+  e.loading = false
+  e.term.reset()
+  v.scan?.dispose()
+  v.scan = undefined
+  v.partial = ''
+  if (v.filter !== 'all') e.term.write(`\x1b[2m[${FILTER_NOTE[v.filter]}]\x1b[0m\n`)
+  writeLog(e, text)
+}
+
+function writeLog(e: Entry, data: string): void {
+  const v = e.log
+  if (!v) return
+  if (v.filter === 'all') {
+    e.term.write(data, () => queueScan(e))
+    return
+  }
+  const parts = (v.partial + data).split('\n')
+  v.partial = (parts.pop() ?? '').slice(-PARTIAL_MAX)
+  // 앞 줄의 색이 다음 남은 줄로 번지지 않게 줄마다 색을 끝낸다
+  const keep = parts
+    .filter((raw) => {
+      const line = plainLine(raw)
+      return isNote(line) || passes(v.match(line), v.filter)
+    }).map((raw) => `${raw}\x1b[0m\n`)
+  if (keep.length) e.term.write(keep.join(''), () => queueScan(e))
+}
+
+function queueScan(e: Entry): void {
+  const v = e.log
+  if (!v || v.scanTimer) return
+  v.scanTimer = setTimeout(() => {
+    v.scanTimer = undefined
+    if (entries.get(e.tabId) === e) scanLevels(e)
+  }, 60)
+}
+
+function scanLevels(e: Entry): void {
+  const v = e.log
+  if (!v) return
+  const buf = e.term.buffer.active
+  if (buf.type !== 'normal') return
+  const cursor = buf.baseY + buf.cursorY
+  // 표시가 지워졌으면(스크롤백 끝에서 잘림) 남은 줄은 모두 그 뒤에 온 것이다
+  let y = v.scan && !v.scan.isDisposed && v.scan.line >= 0 ? v.scan.line : 0
+  const css = getComputedStyle(document.documentElement)
+  const ruler = { error: css.getPropertyValue('--danger').trim() || '#c2362c', warn: css.getPropertyValue('--warning').trim() || '#946000' }
+  while (y < cursor) {
+    let end = y + 1
+    while (end <= cursor && buf.getLine(end)?.isWrapped) end++
+    // 커서 줄까지 접혀 이어진 줄은 아직 덜 왔다
+    if (end > cursor) break
+    let text = ''
+    for (let r = y; r < end; r++) text += buf.getLine(r)?.translateToString(r === end - 1) ?? ''
+    const level = v.match(text)
+    if (level) decorate(e.term, y - cursor, end - y, level, ruler[level])
+    y = end
+  }
+  v.scan?.dispose()
+  v.scan = e.term.registerMarker(y - cursor)
+}
+
+function decorate(term: Terminal, offset: number, rows: number, level: LogLevel, color: string): void {
+  const marker = term.registerMarker(offset)
+  if (!marker) return
+  const d = term.registerDecoration({ marker, height: rows, overviewRulerOptions: { color, position: 'left' } })
+  if (!d) return marker.dispose()
+  d.onDispose(() => marker.dispose())
+  // 폭·높이는 만들 때 한 번만 정해진다: 폭은 화면 폭을 따르게 덮고, 높이는 창 폭이 바뀌어 접힌 줄 수가 달라지면 고친다.
+  // 색은 CSS 역할 토큰으로
+  let cur = rows
+  d.onRender((el) => {
+    el.style.width = '100%'
+    el.classList.add('log-line', level)
+    const buf = term.buffer.active
+    let n = 1
+    while (buf.getLine(marker.line + n)?.isWrapped) n++
+    if (n !== cur) {
+      el.style.height = `${(parseFloat(el.style.height) / cur) * n}px`
+      cur = n
+    }
+  })
 }

@@ -77,8 +77,8 @@ export interface ServiceState {
   /** 이번에 다시 띄운 횟수 (오래 잘 돌면 0으로) */
   restarts: number
   exitCode?: number
-  /** 오류 패턴에 걸린 줄 (보면 지운다) */
-  alert?: { line: string; at: number }
+  /** 오류 패턴에 걸린 줄 (보면 지운다). 경고 줄도 알리게 했으면 level이 warn일 수 있다 (없으면 error) */
+  alert?: { line: string; at: number; level?: 'error' | 'warn' }
 }
 
 export interface Project {

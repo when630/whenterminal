@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { serviceTermId, type Project, type ServiceDef, type ServiceState } from '@shared/types'
-import { attach, focusTab } from './terminals'
+import { LOG_FILTERS, type LogFilter } from '@shared/log-level'
+import { attach, focusTab, setLogFilter, setServiceLog, useTabMetas } from './terminals'
 import { useFlip, useGlide, usePresence } from './motion'
 import { FindBar } from './TerminalPane'
 import { ServiceForm } from './ServiceForm'
-import { chipClass, dotClass, STATUS_LABEL, uptime } from './services-ui'
-import { AlertIcon, EditIcon, PlayIcon, PlusIcon, RestartIcon, SearchIcon, StopIcon, TerminalIcon } from './icons'
+import { Seg } from './Seg'
+import { alertLabel, chipClass, dotClass, isBad, STATUS_LABEL, uptime } from './services-ui'
+import { tailLines } from '@shared/text'
+import { AlertIcon, CopyIcon, EditIcon, PlayIcon, PlusIcon, RestartIcon, SearchIcon, StopIcon, TerminalIcon } from './icons'
 
 // 프로젝트의 서비스 탭: 위는 서비스 목록, 아래는 고른 서비스의 로그(xterm, 입력도 받는다).
-// 목록에 포커스가 있으면 J/K(↑↓) 고르기 · S 켜기/끄기 · R 다시 띄우기 · E 고치기 · Enter 로그로
+// 목록에 포커스가 있으면 J/K(↑↓) 고르기 · S 켜기/끄기 · R 다시 띄우기 · E 고치기 · F 로그 거르기(ALL→WARN+→ERROR) · Enter 로그로.
+// 로그의 오류·경고 줄에는 색이 붙는다 (terminals.ts)
 
 const pickedKey = (projectId: string): string => `wt-svc-picked:${projectId}`
 function loadPicked(projectId: string): string | null {
@@ -50,6 +54,23 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
   useGlide(listRef, svc?.id, '.svc-row.on', { group: project.id })
   useFlip(listRef, project.services.map((x) => x.id).join(','), project.id)
   const find = usePresence(finding && svc ? serviceTermId(svc.id) : null)
+  const metas = useTabMetas()
+  const [copied, setCopied] = useState(false)
+  // 알림 칸의 Copy: 오류 줄이 있으면 그 줄, CRASHED면 로그 끝 50줄
+  const copyAlert = async (): Promise<void> => {
+    if (!svc) return
+    const text = st?.alert ? st.alert.line : tailLines(await window.api.serviceBuffer(svc.id), 50).join('\n')
+    await navigator.clipboard.writeText(text)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
+  const copyButton = (
+    <button type="button" className="btn sm" onClick={() => void copyAlert().catch(() => {})}>
+      <CopyIcon className="ico sm" />
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  )
+  const filter: LogFilter = (svc && metas[serviceTermId(svc.id)]?.logFilter) || 'all'
 
   useEffect(() => {
     if (adding) setEditing('new')
@@ -81,6 +102,7 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
     else if (e.code === 'KeyR' && svc) void window.api.restartService(svc.id)
     else if (e.code === 'KeyE' && svc) setEditing(svc)
     else if (e.code === 'KeyA') setEditing('new')
+    else if (e.code === 'KeyF' && svc) setLogFilter(svc.id, LOG_FILTERS[(LOG_FILTERS.findIndex((f) => f.id === filter) + 1) % LOG_FILTERS.length].id)
     else if (e.key === 'Enter' && svc) focusTab(serviceTermId(svc.id))
     else return
     e.preventDefault()
@@ -137,7 +159,7 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
               const on = s.id === svc?.id
               const status = state?.status ?? 'stopped'
               return (
-                <div key={s.id} data-flip={s.id} role="option" aria-selected={on} className={`row svc-row ${on ? 'on' : ''} ${state?.status === 'crashed' || state?.alert ? 'bad' : ''}`} onClick={() => setPicked(s.id)} onDoubleClick={() => setEditing(s)}>
+                <div key={s.id} data-flip={s.id} role="option" aria-selected={on} className={`row svc-row ${on ? 'on' : ''} ${isBad(state) ? 'bad' : ''}`} onClick={() => setPicked(s.id)} onDoubleClick={() => setEditing(s)}>
                   <span className={`dot ${dotClass(state)}`} />
                   <span className="svc-name">{s.name}</span>
                   <code className="svc-cmd">{s.cmd}</code>
@@ -145,7 +167,7 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
                   <span className="svc-meta">
                     {state?.status === 'running' ? uptime(state.since, now) : state?.restarts ? `${state.restarts}번 다시 띄움` : s.autostart ? 'autostart' : ''}
                   </span>
-                  <span className={`st ${chipClass(state)} svc-st`}>{state?.alert && status === 'running' ? 'ERROR' : STATUS_LABEL[status]}</span>
+                  <span className={`st ${chipClass(state)} svc-st`}>{state?.alert && status === 'running' ? alertLabel(state) : STATUS_LABEL[status]}</span>
                   <button type="button" className="ibtn" title={running(state) ? '끄기' : '켜기'} aria-label={running(state) ? '끄기' : '켜기'} onClick={(e) => (e.stopPropagation(), toggle(s))}>
                     {running(state) ? <StopIcon className="ico sm" /> : <PlayIcon className="ico sm" />}
                   </button>
@@ -169,6 +191,7 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
             <b>{svc.name}</b>
             <span className="path mono">{svc.cmd}</span>
             <span className="sp" />
+            <Seg size="sm" label="로그 거르기" value={filter} options={LOG_FILTERS} onChange={(f) => setLogFilter(svc.id, f)} />
             <button type="button" className="ibtn" title="찾기" aria-label="로그에서 찾기" onClick={onFindOpen}>
               <SearchIcon className="ico sm" />
             </button>
@@ -178,9 +201,10 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
             </button>
           </div>
           {st?.alert && (
-            <div className="svc-alert" role="alert">
+            <div className={`svc-alert ${st.alert.level === 'warn' ? 'warn' : ''}`} role="alert">
               <AlertIcon className="ico" />
               <span className="mono">{st.alert.line}</span>
+              {copyButton}
               <button type="button" className="btn sm" onClick={() => void window.api.clearServiceAlert(svc.id)}>
                 Dismiss
               </button>
@@ -190,10 +214,11 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
             <div className="svc-alert" role="alert">
               <AlertIcon className="ico" />
               <span>{svc.restart === 'on-crash' ? '세 번 다시 띄웠는데 모두 끝났어요. 로그를 확인하고 Start로 다시 켜세요.' : `코드 ${st.exitCode ?? '?'}로 끝났어요.`}</span>
+              {copyButton}
             </div>
           )}
           {find.item && <FindBar key={find.gen} tabId={find.item} leaving={find.leaving} onClose={onFindClose} />}
-          <ServiceLog key={svc.id} id={svc.id} />
+          <ServiceLog key={svc.id} id={svc.id} errorPattern={svc.errorPattern} />
         </section>
       )}
 
@@ -202,8 +227,10 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
   )
 }
 
-function ServiceLog({ id }: { id: string }): React.JSX.Element {
+function ServiceLog({ id, errorPattern }: { id: string; errorPattern?: string }): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null)
+  // 오류 패턴을 먼저 알려 준 뒤 붙인다 (처음 그릴 때부터 그 패턴으로 색을 붙이게)
+  useEffect(() => setServiceLog(id, errorPattern), [id, errorPattern])
   useEffect(() => {
     if (!hostRef.current) return
     return attach(serviceTermId(id), hostRef.current, false)

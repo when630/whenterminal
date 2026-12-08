@@ -12,7 +12,7 @@ import { Palette, type PaletteItem } from './Palette'
 import { ShortcutsHelp } from './ShortcutsHelp'
 import { SettingsScreen } from './SettingsScreen'
 import { ServicesPane } from './ServicesPane'
-import { alertLabel, chipClass, STATUS_LABEL } from './services-ui'
+import { chipClass, statusLabel } from './services-ui'
 import { FolderIcon, GlobeIcon, HomeIcon, PaletteIcon, PlayIcon, PlusIcon, RestartIcon, StopIcon, TerminalIcon } from './icons'
 import { TabIcon } from './Header'
 
@@ -403,8 +403,8 @@ export function App(): React.JSX.Element {
           const where = ` · ${x.name} (${p.name})`
           return [
             live
-              ? { id: `svc-stop:${x.id}`, group: 'Services', label: `Stop service${where}`, detail: st ? STATUS_LABEL[st.status] : undefined, icon: <StopIcon className="ico sm" />, run: () => void window.api.stopService(x.id) }
-              : { id: `svc-start:${x.id}`, group: 'Services', label: `Start service${where}`, detail: st ? STATUS_LABEL[st.status] : undefined, icon: <PlayIcon className="ico sm" />, run: () => void window.api.startService(x.id) },
+              ? { id: `svc-stop:${x.id}`, group: 'Services', label: `Stop service${where}`, detail: st ? statusLabel(st) : undefined, icon: <StopIcon className="ico sm" />, run: () => void window.api.stopService(x.id) }
+              : { id: `svc-start:${x.id}`, group: 'Services', label: `Start service${where}`, detail: st ? statusLabel(st) : undefined, icon: <PlayIcon className="ico sm" />, run: () => void window.api.startService(x.id) },
             { id: `svc-restart:${x.id}`, group: 'Services', label: `Restart service${where}`, icon: <RestartIcon className="ico sm" />, run: () => void window.api.restartService(x.id) },
           ]
         }),
@@ -563,10 +563,11 @@ export function App(): React.JSX.Element {
           {tab ? ` · ${tabTitle(tab, metas[tab.id])}` : ''}
         </span>
         {project.services
-          .filter((x) => svcStates[x.id] && svcStates[x.id].status !== 'stopped')
+          // 꺼진 것은 빼되 PORT BUSY(못 띄움)는 보인다
+          .filter((x) => svcStates[x.id] && (svcStates[x.id].status !== 'stopped' || svcStates[x.id].portBusy))
           .map((x) => {
             const st = svcStates[x.id]
-            const label = st.status === 'running' && !st.alert ? (x.port ? `:${x.port}` : 'RUNNING') : st.alert ? alertLabel(st) : STATUS_LABEL[st.status]
+            const label = st.status === 'running' && !st.alert ? (x.port ? `:${x.port}` : 'RUNNING') : statusLabel(st)
             return (
               <button key={x.id} type="button" className={`st ${chipClass(st)}`} title={`${x.name} 서비스`} onClick={() => void window.api.openServices(project.id)}>
                 {x.name.toUpperCase()} {label}

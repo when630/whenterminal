@@ -62,6 +62,8 @@ export interface ServiceDef {
   restart: 'never' | 'on-crash'
   /** 출력에 나오면 알리는 정규식 (대소문자 무시) */
   errorPattern?: string
+  /** 먼저 RUNNING이어야 하는 같은 프로젝트 서비스 id들. 켤 때 안 돌고 있으면 그것부터 켜고 기다린다 */
+  after?: string[]
 }
 
 export type ServiceStatus = 'stopped' | 'starting' | 'running' | 'restarting' | 'crashed'
@@ -79,6 +81,10 @@ export interface ServiceState {
   exitCode?: number
   /** 오류 패턴에 걸린 줄 (보면 지운다). 경고 줄도 알리게 했으면 level이 warn일 수 있다 (없으면 error) */
   alert?: { line: string; at: number; level?: 'error' | 'warn' }
+  /** 앞 서비스(after)가 RUNNING이 되기를 기다리는 중: 기다리는 서비스 id들 (status는 starting) */
+  waiting?: string[]
+  /** 띄우려는데 포트를 다른 프로세스가 쓰고 있다 (status는 stopped). 사람이 끝내고 켤 수 있다 */
+  portBusy?: { port: number; pid: number | null; name: string | null }
 }
 
 export interface Project {
@@ -192,6 +198,7 @@ export const IPC = {
   serviceBuffer: 'service:buffer',
   serviceInput: 'service:input',
   serviceClearAlert: 'service:clear-alert',
+  serviceFreePort: 'service:free-port',
   servicesOpen: 'services:open',
   mcpInfo: 'mcp:info',
   mcpLog: 'mcp:log',
@@ -211,6 +218,8 @@ export const IPC = {
   navigate: 'app:navigate',
   openSettings: 'app:open-settings',
   serviceState: 'service:state',
+  /** 사람·에이전트가 켜서 로그를 비웠다 (화면도 비운다) */
+  serviceCleared: 'service:cleared',
   /** 드롭다운 창 등장·퇴장 (메인 → 렌더러, 렌더러는 painted·left로 답한다) */
   windowEnter: 'window:enter',
   windowLeave: 'window:leave',

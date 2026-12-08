@@ -44,6 +44,8 @@ export function sanitizeService(raw: unknown): ServiceDef | null {
   const env: Record<string, string> = {}
   if (s.env && typeof s.env === 'object') for (const [k, v] of Object.entries(s.env)) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof v === 'string') env[k] = v
   const port = typeof s.port === 'number' && Number.isInteger(s.port) && s.port > 0 && s.port < 65536 ? s.port : undefined
+  // 같은 프로젝트에 없는 id는 쓸 때 건너뛴다 (지운 서비스)
+  const after = Array.isArray(s.after) ? [...new Set(s.after.filter((x): x is string => typeof x === 'string' && !!x && x !== s.id))] : []
   let pattern = typeof s.errorPattern === 'string' && s.errorPattern.trim() ? s.errorPattern.trim() : undefined
   if (pattern) {
     try {
@@ -62,6 +64,7 @@ export function sanitizeService(raw: unknown): ServiceDef | null {
     autostart: s.autostart === true,
     restart: s.restart === 'never' ? 'never' : 'on-crash',
     ...(pattern ? { errorPattern: pattern } : {}),
+    ...(after.length ? { after } : {}),
   }
 }
 

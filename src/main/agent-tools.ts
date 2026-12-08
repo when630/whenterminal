@@ -282,6 +282,18 @@ export function agentRoutes(d: Deps): Record<string, PostRoute> {
       if (restart !== undefined && restart !== 'never' && restart !== 'on-crash') throw new Error('restart는 never·on-crash 중 하나예요')
       // 같은 이름이 있으면 그것을 고친다 (다시 불러도 겹치지 않게)
       const existing = p.services.find((s) => s.name.toLowerCase() === name.toLowerCase())
+      // 먼저 RUNNING이어야 하는 서비스: 같은 프로젝트의 이름·id
+      let after = existing?.after
+      if (b.after !== undefined) {
+        if (!Array.isArray(b.after)) throw new Error('after는 서비스 이름 목록이에요')
+        after = b.after.map((x) => {
+          const key = String(x).toLowerCase()
+          const hit = p.services.find((s) => s.id === x || s.name.toLowerCase() === key)
+          if (!hit) throw new Error(`after의 서비스를 찾지 못했어요: ${String(x)} (같은 프로젝트의 서비스 이름)`)
+          if (hit.name.toLowerCase() === name.toLowerCase()) throw new Error('자기 자신을 after에 넣을 수 없어요')
+          return hit.id
+        })
+      }
       const def = sanitizeService({
         ...(existing ?? {}),
         name,
@@ -292,6 +304,7 @@ export function agentRoutes(d: Deps): Record<string, PostRoute> {
         autostart: typeof b.autostart === 'boolean' ? b.autostart : (existing?.autostart ?? false),
         restart: restart ?? existing?.restart ?? 'on-crash',
         errorPattern: errorPattern ?? existing?.errorPattern,
+        after,
       })
       if (!def) throw new Error('서비스 정의가 올바르지 않아요')
       d.store.saveService(p.id, def)
@@ -306,9 +319,9 @@ export function agentRoutes(d: Deps): Record<string, PostRoute> {
         name: def.name,
         project: p.name,
         created: !existing,
-        definition: { cmd: def.cmd, cwd: def.cwd ?? null, port: def.port ?? null, restart: def.restart, autostart: def.autostart, errorPattern: def.errorPattern ?? null, env: Object.keys(def.env ?? {}) },
+        definition: { cmd: def.cmd, cwd: def.cwd ?? null, port: def.port ?? null, restart: def.restart, autostart: def.autostart, errorPattern: def.errorPattern ?? null, env: Object.keys(def.env ?? {}), after: (def.after ?? []).map((id) => p.services.find((s) => s.id === id)?.name ?? id) },
         status: d.services.state(def.id).status,
-        ...(b.start === true ? { hint: 'list_services로 RUNNING이 됐는지, service_logs로 로그를 보세요' } : {}),
+        ...(b.start === true ? { hint: 'wait_for_service로 RUNNING이 될 때까지 기다리고, service_logs로 로그를 보세요' } : {}),
       }
       return logged(ctx, 'add_service', `${p.name} / ${def.name}`, def.cmd, 'ok', result, existing ? '이미 있던 서비스를 고침' : undefined)
     },

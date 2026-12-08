@@ -44,6 +44,8 @@ export interface Api {
   serviceBuffer: (id: string) => Promise<string>
   serviceInput: (id: string, data: string) => void
   clearServiceAlert: (id: string) => Promise<void>
+  /** 포트를 쓰는 프로세스를 끝내고 서비스를 켠다 (portBusy일 때) */
+  freeServicePort: (id: string) => Promise<void>
   openServices: (projectId: string) => Promise<string | null>
   mcpInfo: () => Promise<McpInfo>
   mcpLog: () => Promise<McpLogEntry[]>
@@ -54,6 +56,7 @@ export interface Api {
   sshSetTag: (alias: string, tag: string) => Promise<void>
 
   onServiceState: (cb: (s: ServiceState) => void) => Off
+  onServiceCleared: (cb: (id: string) => void) => Off
   onWindowEnter: (cb: (opts: { slide: boolean }) => void) => Off
   onWindowLeave: (cb: () => void) => Off
   windowPainted: () => void

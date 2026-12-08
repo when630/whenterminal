@@ -9,6 +9,7 @@ import { Header, tabTitle } from './Header'
 import { Sidebar } from './Sidebar'
 import { TerminalPane } from './TerminalPane'
 import { Palette, type PaletteItem } from './Palette'
+import { ShortcutsHelp } from './ShortcutsHelp'
 import { SettingsScreen } from './SettingsScreen'
 import { ServicesPane } from './ServicesPane'
 import { alertLabel, chipClass, STATUS_LABEL } from './services-ui'
@@ -48,6 +49,8 @@ export function App(): React.JSX.Element {
   const pal = usePresence(palette)
   const sett = usePresence(settingsOpen)
   const fl = usePresence(flash)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const help = usePresence(helpOpen)
 
   const project = state?.projects.find((p) => p.id === state.activeProject) ?? state?.projects[0]
   const tab = project?.tabs.find((t) => t.id === project.activeTab) ?? project?.tabs[0]
@@ -289,6 +292,8 @@ export function App(): React.JSX.Element {
       case 'copyOutput':
       case 'rerunCommand':
         return commandAction(id)
+      case 'shortcuts':
+        return setHelpOpen((o) => !o)
       case 'summon':
         return void window.api.hideWindow()
     }
@@ -321,7 +326,7 @@ export function App(): React.JSX.Element {
       // 설정 층은 스스로 키를 받는다 (설정 열고 닫기만 여기서)
       if (settingsOpen && id !== 'openSettings') return
       const own = (e.target as HTMLElement | null)?.closest?.('[data-keys-own]')
-      if (own && id !== 'palette' && id !== 'projectPicker' && id !== 'sshHosts') return
+      if (own && id !== 'palette' && id !== 'projectPicker' && id !== 'sshHosts' && id !== 'shortcuts') return
       e.preventDefault()
       e.stopPropagation()
       runRef.current(id)
@@ -428,8 +433,7 @@ export function App(): React.JSX.Element {
   const onGrip = (down: React.MouseEvent): void => {
     down.preventDefault()
     const startY = down.screenY
-    // 화면 위 바깥에 들어간 만큼(--dd-tuck)은 높이 설정에 넣지 않는다
-    const startH = window.outerHeight - (parseFloat(getComputedStyle(document.body).getPropertyValue('--dd-tuck')) || 0)
+    const startH = window.outerHeight
     const avail = window.screen.availHeight
     let last = settings.dropdownHeight
     let frame = 0
@@ -593,6 +597,17 @@ export function App(): React.JSX.Element {
           placeholder={pal.item === 'projects' ? 'Switch project' : pal.item === 'ssh' ? 'Connect SSH host' : 'Type a command, tab or project'}
           onClose={() => {
             setPalette(null)
+            refocus()
+          }}
+        />
+      )}
+      {help.item && (
+        <ShortcutsHelp
+          key={help.gen}
+          keymap={keymap}
+          leaving={help.leaving}
+          onClose={() => {
+            setHelpOpen(false)
             refocus()
           }}
         />

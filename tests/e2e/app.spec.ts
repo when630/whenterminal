@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 
 // 한 앱을 같이 쓰므로 차례대로, 앞이 실패하면 나머지는 건너뛴다 (다시 띄워 이어 돌면 상태가 달라 실패가 번진다)
 test.describe.configure({ mode: 'serial' })
+import { join } from 'node:path'
 import { launch, project, ROOT, state, type App } from './fixtures'
 
 // 창·탭·팔레트·설정·분할·드롭다운. 모델·네트워크 없이 앱 안에서만
@@ -92,4 +93,44 @@ test('긴 명령·경로가 있어도 창이 옆으로 넘치지 않는다', asy
   const { page } = a
   const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth])
   expect(scroll).toBeLessThanOrEqual(inner)
+})
+
+test('Ctrl+/ 단축키 도움말: 열고 Esc·같은 키로 닫는다', async () => {
+  const { page } = a
+  await page.locator('.term-host').first().click()
+  await page.keyboard.press('Control+/')
+  const dlg = page.getByRole('dialog', { name: '단축키' })
+  await expect(dlg).toContainText('Keyboard shortcuts')
+  await expect(dlg).toContainText('Filter log')
+  await page.keyboard.press('Escape')
+  await expect(dlg).toHaveCount(0)
+  await page.keyboard.press('Control+/')
+  await expect(dlg).toBeVisible()
+  await page.keyboard.press('Control+/')
+  await expect(dlg).toHaveCount(0)
+})
+
+test('Windows 11 모서리: 드롭다운만 각지게 (DWM 값)', async () => {
+  test.skip(process.platform !== 'win32', 'Windows만')
+  const { app, page } = a
+  const corner = (): Promise<{ hr: number; pref: number }> =>
+    app.evaluate(({ BrowserWindow }, base) => {
+      const { createRequire } = process.getBuiltinModule('node:module') as typeof import('node:module')
+      const koffi = createRequire(base)('koffi')
+      const get = koffi.load('dwmapi.dll').func('int32 __stdcall DwmGetWindowAttribute(intptr hwnd, uint32 attr, _Out_ int32 *value, uint32 size)')
+      const out = [-1]
+      const hr = get(BrowserWindow.getAllWindows()[0].getNativeWindowHandle().readBigInt64LE(0), 33, out, 4)
+      return { hr, pref: out[0] }
+    }, join(ROOT, 'package.json'))
+  const mode = async (): Promise<string> => ((await page.locator('.app.dropdown').count()) ? 'dropdown' : 'window')
+  // DWMWCP_DEFAULT 0 · DWMWCP_DONOTROUND 1 (Windows 10이면 속성이 없어 hr ≠ 0)
+  const want = (m: string): number => (m === 'dropdown' ? 1 : 0)
+  for (let i = 0; i < 2; i++) {
+    const c = await corner()
+    test.skip(c.hr !== 0, 'DWM 모서리 속성이 없는 Windows')
+    expect(c.pref).toBe(want(await mode()))
+    const before = await mode()
+    await page.keyboard.press('Control+Alt+Enter')
+    await expect.poll(mode).not.toBe(before)
+  }
 })

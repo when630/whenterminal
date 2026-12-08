@@ -10,11 +10,17 @@
   background: var(--bg);
 }
 /* 드롭다운: 화면 위에 붙어 내려온 판, 아래 손잡이로 높이.
-   테두리는 OS가 그린다(Windows 11·macOS): 여기서 또 그리면 경계선이 두 줄로 보였다.
-   Windows 11 모서리는 드롭다운일 때만 각지게 (메인 win-corners.ts) */
+   Windows: 메인이 창을 '위는 각지고 아래만 둥근' 모양으로 자르고 DWM 테두리를 끈다(win-native.ts·window.ts setShape).
+   테두리는 여기서 그 모양을 따라 그린다 (반지름은 window.ts DROPDOWN_RADIUS와 같게).
+   macOS는 OS가 테두리·모서리를 그리므로 그리지 않는다 (또 그리면 경계선이 두 줄로 보였다) */
 .app.dropdown {
   overflow: hidden;
   grid-template-rows: var(--ph-h) minmax(0, 1fr) 30px;
+}
+.app.dropdown:not(.mac) {
+  border: 1px solid var(--line);
+  border-top: 0;
+  border-radius: 0 0 var(--r-pop) var(--r-pop);
 }
 
 .ico {

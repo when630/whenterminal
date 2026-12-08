@@ -428,7 +428,8 @@ export function App(): React.JSX.Element {
   const onGrip = (down: React.MouseEvent): void => {
     down.preventDefault()
     const startY = down.screenY
-    const startH = window.outerHeight
+    // 화면 위 바깥에 들어간 만큼(--dd-tuck)은 높이 설정에 넣지 않는다
+    const startH = window.outerHeight - (parseFloat(getComputedStyle(document.body).getPropertyValue('--dd-tuck')) || 0)
     const avail = window.screen.availHeight
     let last = settings.dropdownHeight
     let frame = 0

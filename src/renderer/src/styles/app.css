@@ -9,11 +9,11 @@
   grid-template-rows: var(--ph-h) minmax(0, 1fr) 32px;
   background: var(--bg);
 }
-/* 드롭다운: 화면 위에 붙어 내려온 판. 아래 모서리만 둥글게, 아래 손잡이로 높이 */
+/* 드롭다운: 화면 위에 붙어 내려온 판, 아래 손잡이로 높이.
+   테두리·모서리는 OS가 그린다(Windows 11·macOS): 여기서 또 그리면 경계선이 두 줄로 보였다.
+   위 모서리·위 테두리는 창 위쪽을 화면 바깥에 넣어(window.ts TUCK) 가리고 그만큼 비운다 */
 .app.dropdown {
-  border: 1px solid var(--line);
-  border-top: 0;
-  border-radius: 0 0 var(--r-pop) var(--r-pop);
+  padding-top: var(--dd-tuck, 0px);
   overflow: hidden;
   grid-template-rows: var(--ph-h) minmax(0, 1fr) 30px;
 }

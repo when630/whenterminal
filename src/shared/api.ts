@@ -65,7 +65,8 @@ export interface Api {
   onSettings: (cb: (s: Settings) => void) => Off
   onUpdate: (cb: (s: UpdateState) => void) => Off
   onWindowShown: (cb: (shown: boolean) => void) => Off
-  onMode: (cb: (mode: WindowMode) => void) => Off
+  /** 창 모양이 바뀌었다. tuck: 드롭다운 위쪽을 화면 위 바깥에 넣은 높이 (그만큼 비운다) */
+  onMode: (cb: (mode: WindowMode, tuck: number) => void) => Off
   onNavigate: (cb: (tabId: string) => void) => Off
   onOpenSettings: (cb: () => void) => Off
 }

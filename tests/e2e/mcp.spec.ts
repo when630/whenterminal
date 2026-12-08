@@ -22,10 +22,10 @@ test.afterAll(async () => {
   await a?.close()
 })
 
-test('도구 14개', async () => {
+test('도구 16개', async () => {
   const tools = await m.rpc('tools/list', {})
   expect(tools.result.tools.map((t: { name: string }) => t.name).sort()).toEqual(
-    ['add_project', 'add_service', 'list_projects', 'list_services', 'list_ssh_hosts', 'list_tabs', 'open_tab', 'read_tab', 'restart_service', 'run_command', 'send_keys', 'service_logs', 'start_service', 'stop_service'].sort(),
+    ['add_project', 'add_service', 'list_projects', 'list_services', 'list_ssh_hosts', 'list_tabs', 'open_tab', 'read_tab', 'restart_service', 'run_command', 'send_keys', 'service_logs', 'start_service', 'stop_service', 'wait_for_log', 'wait_for_service'].sort(),
   )
 })
 

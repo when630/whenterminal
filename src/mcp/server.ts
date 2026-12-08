@@ -9,8 +9,10 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import * as z from 'zod/v4'
 
-const VERSION = '0.4.1'
+const VERSION = '0.5.0'
 const TIMEOUT_MS = 10_000
+/** run_command·wait_for_* 최대 기다리기 (초) */
+const RUN_MAX_S = 600
 
 function defaultDataDir(): string {
   if (process.platform === 'win32') return join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'whenterminal')
@@ -53,7 +55,9 @@ async function ask(path: string, query: Record<string, string | number | undefin
 }
 
 const INSTRUCTIONS = `WHENTERMINAL은 사용자의 상주 터미널 앱이다. 프로젝트(폴더)마다 셸 탭·SSH 탭과 서비스(늘 켜 두는 개발 서버·감시 스크립트)가 있다.
-- 개발 서버 오류를 볼 때: list_services로 상태(RUNNING·CRASHED·alert)를 보고 service_logs로 로그를 읽는다. grep으로 줄을 거를 수 있다.
+- 개발 서버 오류를 볼 때: list_services로 상태(RUNNING·CRASHED·alert·portBusy)를 보고 service_logs로 로그를 읽는다. grep으로 줄을 거를 수 있다.
+- 서비스를 켜거나 다시 띄운 뒤에는 sleep으로 기다리며 로그를 되풀이해 읽지 말고 wait_for_service(RUNNING까지)·wait_for_log(로그에 패턴이 나올 때까지)를 쓴다.
+- 서비스는 사람·에이전트가 켤 때 로그를 비운다(죽어서 저절로 다시 띄운 것은 이어진다). after가 있는 서비스는 앞 서비스가 RUNNING이 될 때까지 starting(waitingFor)으로 기다린다. portBusy면 그 포트를 다른 프로세스가 쓰고 있어 띄우지 않은 것이다: 그 프로세스를 끝낼지는 사용자에게 묻는다.
 - 셸 탭의 최근 출력: list_tabs로 탭 id를 찾고 read_tab으로 읽는다. 결과의 cursor를 다음 호출의 since로 주면 그 뒤에 새로 나온 출력만 받는다.
 - 명령 실행: run_command. tab을 안 주면 그 프로젝트의 MCP 탭(없으면 새로)에서 돈다. 사용자가 방금 쓴 탭을 주면 끼어들지 않고 새 탭에서 돈다. 셸 통합이 있는 셸(pwsh·bash·zsh)은 끝남과 종료 코드(exitCode)를 셸이 알려 주고, 없는 셸(cmd·WSL·SSH 원격)은 프롬프트로 돌아왔는지로 보며 exitCode는 null이다.
 - 프로젝트·서비스 더하기: add_project(폴더 절대 경로)로 프로젝트를 더하고 add_service로 서비스(명령·하위 폴더·포트)를 정의한다. 같은 이름의 서비스가 있으면 고친다. start: true면 바로 켠다.
@@ -119,7 +123,7 @@ server.registerTool(
   'list_services',
   {
     title: '서비스 목록',
-    description: '서비스(늘 켜 두는 프로세스)의 정의와 상태: stopped·starting·running·restarting·crashed, 다시 띄운 횟수, 오류 패턴에 걸린 줄(alert).',
+    description: '서비스(늘 켜 두는 프로세스)의 정의와 상태: stopped·starting·running·restarting·crashed, 다시 띄운 횟수, 오류 패턴에 걸린 줄(alert), 먼저 켤 서비스(after)와 기다리는 중인 것(waitingFor), 포트를 다른 프로세스가 쓰고 있어 못 띄움(portBusy: port·pid·name).',
     inputSchema: z.object({ project: z.string().optional().describe('프로젝트 이름 또는 id') }),
     annotations: READ,
   },
@@ -130,7 +134,7 @@ server.registerTool(
   'service_logs',
   {
     title: '서비스 로그',
-    description: '서비스의 최근 로그(색 코드 뺀 글, 다시 띄운 앞 실행 포함). grep으로 그 글이 든 줄만(대소문자 무시). cursor·since는 read_tab과 같다.',
+    description: '서비스의 최근 로그(색 코드 뺀 글). 사람·에이전트가 켤 때 비우고, 죽어서 저절로 다시 띄운 앞 실행은 포함. grep으로 그 글이 든 줄만(대소문자 무시). cursor·since는 read_tab과 같다.',
     inputSchema: z.object({
       service: z.string().describe('list_services의 id, 또는 이름 (이름이 여러 프로젝트에 있으면 project도)'),
       project: z.string().optional(),
@@ -144,6 +148,45 @@ server.registerTool(
 )
 
 server.registerTool(
+  'wait_for_service',
+  {
+    title: '서비스 기다리기',
+    description:
+      '서비스가 status(기본 running)가 될 때까지 기다린다. running을 기다리는데 CRASHED·PORT BUSY가 되거나 꺼진 채 아무도 켜지 않으면 바로 돌려준다(reached=false, reason). 켜는 것은 start_service·restart_service로.',
+    inputSchema: z.object({
+      service: z.string().describe('list_services의 id 또는 이름'),
+      project: z.string().optional(),
+      status: z.enum(['running', 'stopped', 'crashed']).optional().describe('기다릴 상태 (기본 running)'),
+      timeout: z.number().int().min(1).max(RUN_MAX_S).optional().describe('기다릴 초 (기본 60, 최대 600)'),
+    }),
+    annotations: READ,
+  },
+  reply((a: { service: string; project?: string; status?: string; timeout?: number }) =>
+    ask('/wait-service', { id: a.service, project: a.project, status: a.status, timeout: a.timeout }, undefined, ((a.timeout ?? 60) + 20) * 1000),
+  ),
+)
+
+server.registerTool(
+  'wait_for_log',
+  {
+    title: '로그 기다리기',
+    description:
+      '서비스 로그에 pattern(정규식, 대소문자 무시)이 든 줄이 나올 때까지 기다린다. 나온 줄(line)과 cursor를 돌려준다. since가 없으면 지금 남은 로그부터 본다(켤 때 비우므로 이번 실행). 이미 본 뒤의 것만 보려면 지난 cursor를 since로. CRASHED·꺼짐이면 바로 돌려준다(matched=false, reason).',
+    inputSchema: z.object({
+      service: z.string().describe('list_services의 id 또는 이름'),
+      project: z.string().optional(),
+      pattern: z.string().min(1).describe('예: "ready in|listening on|compiled successfully"'),
+      since: z.number().int().min(0).optional().describe('service_logs·wait_for_log의 cursor'),
+      timeout: z.number().int().min(1).max(RUN_MAX_S).optional().describe('기다릴 초 (기본 60, 최대 600)'),
+    }),
+    annotations: READ,
+  },
+  reply((a: { service: string; project?: string; pattern: string; since?: number; timeout?: number }) =>
+    ask('/wait-log', { id: a.service, project: a.project, pattern: a.pattern, since: a.since, timeout: a.timeout }, undefined, ((a.timeout ?? 60) + 20) * 1000),
+  ),
+)
+
+server.registerTool(
   'list_ssh_hosts',
   {
     title: 'SSH 호스트',
@@ -154,7 +197,6 @@ server.registerTool(
   reply(() => ask('/ssh-hosts')),
 )
 
-const RUN_MAX_S = 600
 
 server.registerTool(
   'run_command',
@@ -232,6 +274,7 @@ server.registerTool(
       restart: z.enum(['on-crash', 'never']).optional().describe('끝나 버렸을 때 다시 띄우기 (기본 on-crash: 1·5·15초로 세 번)'),
       autostart: z.boolean().optional().describe('앱을 켤 때 띄우기 (기본 false)'),
       errorPattern: z.string().optional().describe('출력에 나오면 알리는 정규식 (대소문자 무시)'),
+      after: z.array(z.string()).optional().describe('먼저 RUNNING이어야 하는 같은 프로젝트 서비스 이름들 (켤 때 그것부터 켜고 기다린다). 빈 배열이면 없앤다'),
       start: z.boolean().optional().describe('정의한 뒤 바로 켜기'),
     }),
     annotations: { ...WRITE, destructiveHint: false, idempotentHint: true },

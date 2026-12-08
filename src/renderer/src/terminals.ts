@@ -169,6 +169,11 @@ function wire(): void {
     e.term.write(data)
     if (guessing(e.cmd)) watchQuiet(e)
   })
+  // 서비스를 사람·에이전트가 켜서 로그를 비웠다: 화면도 처음부터 (거르는 중이면 그 표시부터)
+  window.api.onServiceCleared((serviceId) => {
+    const e = entries.get(SVC + serviceId)
+    if (e?.started) void loadLog(e)
+  })
   window.api.onPtyExit((tabId, code) => {
     const e = entries.get(tabId)
     if (!e) return

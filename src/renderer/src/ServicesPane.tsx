@@ -6,7 +6,7 @@ import { useFlip, useGlide, usePresence } from './motion'
 import { FindBar } from './TerminalPane'
 import { ServiceForm } from './ServiceForm'
 import { Seg } from './Seg'
-import { alertLabel, chipClass, dotClass, isBad, STATUS_LABEL, uptime } from './services-ui'
+import { chipClass, dotClass, isBad, statusLabel, uptime } from './services-ui'
 import { tailLines } from '@shared/text'
 import { AlertIcon, CopyIcon, EditIcon, PlayIcon, PlusIcon, RestartIcon, SearchIcon, StopIcon, TerminalIcon } from './icons'
 
@@ -56,6 +56,20 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
   const find = usePresence(finding && svc ? serviceTermId(svc.id) : null)
   const metas = useTabMetas()
   const [copied, setCopied] = useState(false)
+  // PORT BUSY의 Kill and start: 남의 프로세스를 끝내므로 두 번 눌러야 한다 (3초)
+  const [killArmed, setKillArmed] = useState(false)
+  useEffect(() => {
+    if (!killArmed) return
+    const t = setTimeout(() => setKillArmed(false), 3000)
+    return () => clearTimeout(t)
+  }, [killArmed])
+  useEffect(() => setKillArmed(false), [svc?.id, st?.portBusy?.pid])
+  const killAndStart = (): void => {
+    if (!svc) return
+    if (!killArmed) return setKillArmed(true)
+    setKillArmed(false)
+    void window.api.freeServicePort(svc.id)
+  }
   // 알림 칸의 Copy: 오류 줄이 있으면 그 줄, CRASHED면 로그 끝 50줄
   const copyAlert = async (): Promise<void> => {
     if (!svc) return
@@ -157,7 +171,6 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
             {project.services.map((s) => {
               const state = states[s.id]
               const on = s.id === svc?.id
-              const status = state?.status ?? 'stopped'
               return (
                 <div key={s.id} data-flip={s.id} role="option" aria-selected={on} className={`row svc-row ${on ? 'on' : ''} ${isBad(state) ? 'bad' : ''}`} onClick={() => setPicked(s.id)} onDoubleClick={() => setEditing(s)}>
                   <span className={`dot ${dotClass(state)}`} />
@@ -165,9 +178,19 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
                   <code className="svc-cmd">{s.cmd}</code>
                   <span className="svc-port mono">{s.port ? `:${s.port}` : ''}</span>
                   <span className="svc-meta">
-                    {state?.status === 'running' ? uptime(state.since, now) : state?.restarts ? `${state.restarts}번 다시 띄움` : s.autostart ? 'autostart' : ''}
+                    {state?.waiting?.length
+                      ? `waiting for ${state.waiting.map((id) => project.services.find((x) => x.id === id)?.name ?? id).join(', ')}`
+                      : state?.status === 'running'
+                        ? uptime(state.since, now)
+                        : state?.restarts
+                          ? `${state.restarts}번 다시 띄움`
+                          : s.after?.length
+                            ? `after ${s.after.map((id) => project.services.find((x) => x.id === id)?.name).filter(Boolean).join(', ')}`
+                            : s.autostart
+                              ? 'autostart'
+                              : ''}
                   </span>
-                  <span className={`st ${chipClass(state)} svc-st`}>{state?.alert && status === 'running' ? alertLabel(state) : STATUS_LABEL[status]}</span>
+                  <span className={`st ${chipClass(state)} svc-st`}>{statusLabel(state)}</span>
                   <button type="button" className="ibtn" title={running(state) ? '끄기' : '켜기'} aria-label={running(state) ? '끄기' : '켜기'} onClick={(e) => (e.stopPropagation(), toggle(s))}>
                     {running(state) ? <StopIcon className="ico sm" /> : <PlayIcon className="ico sm" />}
                   </button>
@@ -200,6 +223,23 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
               {running(st) ? 'Stop' : 'Start'}
             </button>
           </div>
+          {st?.portBusy && (
+            <div className="svc-alert" role="alert">
+              <AlertIcon className="ico" />
+              <span>
+                {st.portBusy.port} 포트를 {st.portBusy.name ?? '다른 프로세스'}
+                {st.portBusy.pid ? ` (PID ${st.portBusy.pid})` : ''}가 쓰고 있어서 띄우지 않았어요
+              </span>
+              {st.portBusy.pid && (
+                <button type="button" className={`btn sm ${killArmed ? 'armed' : ''}`} onClick={killAndStart} title={killArmed ? '한 번 더 누르면 끝내고 켜요' : undefined}>
+                  {killArmed ? `Kill ${st.portBusy.name ?? 'process'}?` : 'Kill and start'}
+                </button>
+              )}
+              <button type="button" className="btn sm" onClick={() => void window.api.clearServiceAlert(svc.id)}>
+                Dismiss
+              </button>
+            </div>
+          )}
           {st?.alert && (
             <div className={`svc-alert ${st.alert.level === 'warn' ? 'warn' : ''}`} role="alert">
               <AlertIcon className="ico" />
@@ -222,7 +262,7 @@ export function ServicesPane({ project, states, finding, onFindOpen, onFindClose
         </section>
       )}
 
-      {editing && <ServiceForm projectId={project.id} projectPath={project.path} initial={editing === 'new' ? null : editing} onClose={closeForm} />}
+      {editing && <ServiceForm projectId={project.id} projectPath={project.path} services={project.services} initial={editing === 'new' ? null : editing} onClose={closeForm} />}
     </div>
   )
 }

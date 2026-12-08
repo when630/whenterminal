@@ -23,7 +23,14 @@ function parseEnv(text: string): { env: Record<string, string>; bad?: string } {
   return { env }
 }
 
-export function ServiceForm({ projectId, projectPath, initial, onClose }: { projectId: string; projectPath: string; initial: ServiceDef | null; onClose: (savedId?: string) => void }): React.JSX.Element {
+export function ServiceForm({ projectId, projectPath, services, initial, onClose }: {
+  projectId: string
+  projectPath: string
+  /** 같은 프로젝트의 서비스들 (Start after 고르기) */
+  services: ServiceDef[]
+  initial: ServiceDef | null
+  onClose: (savedId?: string) => void
+}): React.JSX.Element {
   const [name, setName] = useState(initial?.name ?? '')
   const [cmd, setCmd] = useState(initial?.cmd ?? '')
   const [cwd, setCwd] = useState(initial?.cwd ?? '')
@@ -32,6 +39,9 @@ export function ServiceForm({ projectId, projectPath, initial, onClose }: { proj
   const [env, setEnv] = useState(envText(initial?.env))
   const [autostart, setAutostart] = useState(initial?.autostart ?? false)
   const [restart, setRestart] = useState<ServiceDef['restart']>(initial?.restart ?? 'on-crash')
+  const others = services.filter((s) => s.id !== initial?.id)
+  const [after, setAfter] = useState<string[]>(() => (initial?.after ?? []).filter((id) => others.some((s) => s.id === id)))
+  const toggleAfter = (id: string): void => setAfter((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a, id]))
   const [error, setError] = useState<string | null>(null)
   const [armed, setArmed] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
@@ -67,6 +77,7 @@ export function ServiceForm({ projectId, projectPath, initial, onClose }: { proj
         env: parsed.env,
         autostart,
         restart,
+        after,
       })
       onClose(id)
     } catch (err) {
@@ -141,6 +152,19 @@ export function ServiceForm({ projectId, projectPath, initial, onClose }: { proj
               </button>
             </div>
           </div>
+          {others.length > 0 && (
+            <div className="form-row">
+              <span className="form-label">Start after</span>
+              <div className="seg wrap" role="group" aria-label="먼저 켤 서비스">
+                {others.map((s) => (
+                  <button key={s.id} type="button" aria-pressed={after.includes(s.id)} className={after.includes(s.id) ? 'on' : ''} onClick={() => toggleAfter(s.id)}>
+                    {s.name}
+                  </button>
+                ))}
+              </div>
+              <span className="form-note">고른 서비스가 RUNNING이 된 뒤에 켜요. 안 돌고 있으면 그것부터 켜요</span>
+            </div>
+          )}
           {error && <div className="set-error">{error}</div>}
         </div>
         <div className="foot" style={{ justifyContent: 'flex-end' }}>

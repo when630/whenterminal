@@ -1091,3 +1091,9 @@ textarea.field.area {
 .help-row .keys {
   margin-left: auto;
 }
+
+/* 서비스 폼 Start after: 여러 개를 고르는 칸 (많으면 다음 줄로) */
+.seg.wrap {
+  flex-wrap: wrap;
+  gap: 2px;
+}

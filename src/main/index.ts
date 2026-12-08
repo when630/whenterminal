@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { effectiveKeymap, THEME_BG, toAccelerator, type Settings } from '@shared/keymap'
-import { IPC, serviceTermId, type AppInfo, type McpInfo, type McpLogEntry, type Project, type ServiceDef, type SshHostDef, type TerminalShell, type WindowMode } from '@shared/types'
+import { IPC, serviceTermId, type AppInfo, type McpInfo, type McpLogEntry, type Project, type ServiceDef, type ServiceStatus, type SshHostDef, type TerminalShell, type WindowMode } from '@shared/types'
 import { SettingsStore } from './settings'
 import { ProjectStore, sanitizeHost, sanitizeService } from './store'
 import { availableShells, PtyManager } from './pty'
@@ -252,11 +252,51 @@ const bridgeRoutes: Record<string, (q: Query) => unknown> = {
       .flatMap((p) =>
         p.services.map((s) => {
           const st = services.state(s.id, p.id)
-          return { id: s.id, project: p.name, name: s.name, cmd: s.cmd, cwd: s.cwd ?? null, port: s.port ?? null, restart: s.restart, errorPattern: s.errorPattern ?? null, status: st.status, pid: st.pid ?? null, restarts: st.restarts, exitCode: st.exitCode ?? null, alert: st.alert ?? null, runningSince: st.since ? new Date(st.since).toISOString() : null }
+          const name = (id: string): string => p.services.find((x) => x.id === id)?.name ?? id
+          return {
+            id: s.id,
+            project: p.name,
+            name: s.name,
+            cmd: s.cmd,
+            cwd: s.cwd ?? null,
+            port: s.port ?? null,
+            restart: s.restart,
+            errorPattern: s.errorPattern ?? null,
+            after: (s.after ?? []).filter((id) => p.services.some((x) => x.id === id)).map(name),
+            status: st.status,
+            waitingFor: st.waiting?.map(name) ?? null,
+            portBusy: st.portBusy ?? null,
+            pid: st.pid ?? null,
+            restarts: st.restarts,
+            exitCode: st.exitCode ?? null,
+            alert: st.alert ?? null,
+            runningSince: st.since ? new Date(st.since).toISOString() : null,
+          }
         }),
       )
   },
   '/ssh-hosts': () => sshHostList().map((h) => ({ alias: h.alias, source: h.source, tag: h.tag ?? null })),
+  // 기다리기 (읽기 도구라 설정 mcpWrite와 상관없다). 제한 시간은 초, 최대 600
+  '/wait-service': async (q) => {
+    const { def, project } = findService(q.id, q.project)
+    const target = (q.status ?? 'running') as ServiceStatus
+    if (!['running', 'stopped', 'crashed'].includes(target)) throw new Error('status는 running·stopped·crashed 중 하나예요')
+    const r = await services.waitStatus(def.id, target, num(q.timeout, 60, 600) * 1000)
+    const st = r.state
+    return { service: def.id, name: def.name, project: project.name, reached: r.reached, status: st.status, waitedMs: r.waitedMs, ...(r.reason ? { reason: r.reason } : {}), portBusy: st.portBusy ?? null, exitCode: st.exitCode ?? null, alert: st.alert ?? null }
+  },
+  '/wait-log': async (q) => {
+    const { def, project } = findService(q.id, q.project)
+    if (!q.pattern) throw new Error('pattern이 필요해요')
+    let re: RegExp
+    try {
+      re = new RegExp(q.pattern, 'i')
+    } catch {
+      throw new Error(`pattern이 정규식이 아니에요: ${q.pattern}`)
+    }
+    const r = await services.waitLog(def.id, re, cursor(q.since), num(q.timeout, 60, 600) * 1000)
+    return { service: def.id, name: def.name, project: project.name, ...r }
+  },
   '/service-logs': (q) => {
     const { def, project } = findService(q.id, q.project)
     return { service: def.id, name: def.name, project: project.name, status: services.state(def.id).status, ...services.read(def.id, num(q.lines, 200, 5000), cursor(q.since), q.grep || undefined) }
@@ -381,6 +421,7 @@ function wireIpc(): void {
   ipcMain.handle(IPC.serviceBuffer, (_e, id: string) => services.buffer(id))
   ipcMain.on(IPC.serviceInput, (_e, id: string, data: string) => services.input(id, data))
   ipcMain.handle(IPC.serviceClearAlert, (_e, id: string) => services.clearAlert(id))
+  ipcMain.handle(IPC.serviceFreePort, (_e, id: string) => services.freePort(id))
   ipcMain.handle(IPC.servicesOpen, (_e, projectId: string) => store.openServicesTab(projectId))
   ipcMain.handle(IPC.mcpInfo, () => mcpInfo())
   ipcMain.handle(IPC.mcpLog, () => mcpLog)
@@ -423,6 +464,7 @@ function bootstrap(): void {
       notifier.show(`svc:${id}`, p ? `${title} · ${p.name}` : title, body, () => navigateToService(id))
     },
     () => settingsStore.get().serviceAlertWarnings,
+    (id) => send(IPC.serviceCleared, id),
   )
   bridge = new Bridge(
     join(app.getPath('userData'), 'bridge.json'),

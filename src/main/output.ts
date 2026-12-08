@@ -17,6 +17,11 @@ export class OutputLog {
     this.text = (this.text + d).slice(-this.limit)
   }
 
+  /** 글은 비우고 커서(total)는 그대로 (지난 cursor로 읽으면 truncated) */
+  clear(): void {
+    this.text = ''
+  }
+
   /** 끝 n줄(색 뺌). since가 있으면 그 뒤의 출력에서. 너무 오래된 since면 남아 있는 것부터 (truncated) */
   read(lines: number, since?: number): { lines: string[]; cursor: number; truncated: boolean } {
     let raw = this.text

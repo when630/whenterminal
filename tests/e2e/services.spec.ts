@@ -58,8 +58,8 @@ test('MCP로 서비스 상태·로그를 읽는다 (같은 줄이 겹치지 않�
     const logs = await m.call('service_logs', { service: 'api' })
     expect(logs.json.lines.some((l: string) => l.includes('EADDRINUSE'))).toBe(true)
     const listening = await m.call('service_logs', { service: 'dev', grep: 'listening' })
-    // 두 번 떴으니 두 줄 (pty로 띄우면 화면 크기가 바뀔 때마다 겹쳤다)
-    expect(listening.json.lines).toHaveLength(2)
+    // 사람이 다시 켜면 로그를 비우므로 이번 실행의 한 줄만 (pty로 띄우면 화면 크기가 바뀔 때마다 같은 줄이 겹쳤다)
+    expect(listening.json.lines).toHaveLength(1)
   } finally {
     m.close()
   }

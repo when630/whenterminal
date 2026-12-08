@@ -10,10 +10,17 @@ export const STATUS_LABEL: Record<ServiceStatus, string> = {
   crashed: 'CRASHED',
 }
 
-/** 칩 꼴: 빨강은 사람이 봐야 할 것(CRASHED·오류 패턴)에만 */
+/** 사람이 봐야 할 것: CRASHED·오류 줄 (경고 줄 alert는 아니다) */
+export const isBad = (s: ServiceState | undefined): boolean => !!s && (s.status === 'crashed' || (!!s.alert && s.alert.level !== 'warn'))
+
+/** alert 칩 글자 */
+export const alertLabel = (s: ServiceState): string => (s.alert?.level === 'warn' ? 'WARN' : 'ERROR')
+
+/** 칩 꼴: 빨강은 사람이 봐야 할 것(CRASHED·오류 줄)에만, 경고 줄은 노랑 */
 export function chipClass(s: ServiceState | undefined): string {
   if (!s) return ''
-  if (s.status === 'crashed' || s.alert) return 'bad'
+  if (isBad(s)) return 'bad'
+  if (s.alert) return 'warn'
   if (s.status === 'running') return 'ok'
   if (s.status === 'restarting') return 'warn'
   return ''
@@ -21,6 +28,7 @@ export function chipClass(s: ServiceState | undefined): string {
 
 export function dotClass(s: ServiceState | undefined): string {
   if (!s || s.status === 'stopped') return 'off'
+  if (s.alert && !isBad(s)) return 'warn'
   const c = chipClass(s)
   // 뜨는 중·다시 띄우는 중은 맥동
   return c && c !== 'warn' ? c : 'warn busy'
@@ -28,8 +36,8 @@ export function dotClass(s: ServiceState | undefined): string {
 
 /** 여러 서비스를 한 점으로: 하나라도 사람이 봐야 하면 빨강, 다 꺼져 있으면 빈 점 */
 export function worstDot(states: (ServiceState | undefined)[]): string {
-  if (states.some((s) => s && (s.status === 'crashed' || s.alert))) return 'bad'
-  if (states.some((s) => s && (s.status === 'restarting' || s.status === 'starting'))) return 'warn'
+  if (states.some(isBad)) return 'bad'
+  if (states.some((s) => s && (s.alert || s.status === 'restarting' || s.status === 'starting'))) return 'warn'
   if (states.some((s) => s?.status === 'running')) return 'ok'
   return 'off'
 }

@@ -422,6 +422,7 @@ function bootstrap(): void {
       const p = store.projectOfService(id)
       notifier.show(`svc:${id}`, p ? `${title} · ${p.name}` : title, body, () => navigateToService(id))
     },
+    () => settingsStore.get().serviceAlertWarnings,
   )
   bridge = new Bridge(
     join(app.getPath('userData'), 'bridge.json'),

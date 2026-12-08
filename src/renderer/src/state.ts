@@ -30,7 +30,11 @@ export function useMode(): WindowMode {
   const [mode, setMode] = useState<WindowMode>('dropdown')
   useEffect(() => {
     void window.api.windowMode().then(setMode)
-    return window.api.onMode(setMode)
+    return window.api.onMode((m, tuck) => {
+      setMode(m)
+      // 드롭다운 위쪽이 화면 바깥에 들어간 만큼 비운다 (.app.dropdown padding-top). 테마 감시(html style)와 겹치지 않게 body에
+      document.body.style.setProperty('--dd-tuck', `${tuck ?? 0}px`)
+    })
   }, [])
   return mode
 }

@@ -128,6 +128,8 @@ export interface Settings {
   notifyDone: boolean
   /** 서비스가 오류 패턴에 걸리거나 CRASHED가 되면 알림 */
   notifyServices: boolean
+  /** 서비스 경고 줄(WARN이 오류 표시보다 앞에 오는 줄)도 alert·알림으로 올린다. 끄면 로그에 색만 */
+  serviceAlertWarnings: boolean
   /** MCP 쓰기 도구(명령 실행·키 보내기·서비스 조작)를 허용 */
   mcpWrite: boolean
   /** MCP 쓰기를 SSH 탭에도 허용 (원격 서버에 명령이 간다) */
@@ -150,6 +152,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hideTaskbar: false,
   notifyDone: true,
   notifyServices: true,
+  serviceAlertWarnings: false,
   mcpWrite: false,
   mcpSshWrite: false,
   keymap: {},

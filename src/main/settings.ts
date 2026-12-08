@@ -43,6 +43,7 @@ export function sanitize(raw: unknown): Settings {
     hideTaskbar: bool('hideTaskbar'),
     notifyDone: bool('notifyDone'),
     notifyServices: bool('notifyServices'),
+    serviceAlertWarnings: bool('serviceAlertWarnings'),
     mcpWrite: bool('mcpWrite'),
     mcpSshWrite: bool('mcpSshWrite'),
     keymap,

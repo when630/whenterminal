@@ -11,7 +11,7 @@ import { TerminalPane } from './TerminalPane'
 import { Palette, type PaletteItem } from './Palette'
 import { SettingsScreen } from './SettingsScreen'
 import { ServicesPane } from './ServicesPane'
-import { chipClass, STATUS_LABEL } from './services-ui'
+import { alertLabel, chipClass, STATUS_LABEL } from './services-ui'
 import { FolderIcon, GlobeIcon, HomeIcon, PaletteIcon, PlayIcon, PlusIcon, RestartIcon, StopIcon, TerminalIcon } from './icons'
 import { TabIcon } from './Header'
 
@@ -428,7 +428,8 @@ export function App(): React.JSX.Element {
   const onGrip = (down: React.MouseEvent): void => {
     down.preventDefault()
     const startY = down.screenY
-    const startH = window.outerHeight
+    // 화면 위 바깥에 들어간 만큼(--dd-tuck)은 높이 설정에 넣지 않는다
+    const startH = window.outerHeight - (parseFloat(getComputedStyle(document.body).getPropertyValue('--dd-tuck')) || 0)
     const avail = window.screen.availHeight
     let last = settings.dropdownHeight
     let frame = 0
@@ -561,7 +562,7 @@ export function App(): React.JSX.Element {
           .filter((x) => svcStates[x.id] && svcStates[x.id].status !== 'stopped')
           .map((x) => {
             const st = svcStates[x.id]
-            const label = st.status === 'running' && !st.alert ? (x.port ? `:${x.port}` : 'RUNNING') : st.alert ? 'ERROR' : STATUS_LABEL[st.status]
+            const label = st.status === 'running' && !st.alert ? (x.port ? `:${x.port}` : 'RUNNING') : st.alert ? alertLabel(st) : STATUS_LABEL[st.status]
             return (
               <button key={x.id} type="button" className={`st ${chipClass(st)}`} title={`${x.name} 서비스`} onClick={() => void window.api.openServices(project.id)}>
                 {x.name.toUpperCase()} {label}

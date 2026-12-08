@@ -9,7 +9,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import * as z from 'zod/v4'
 
-const VERSION = '0.4.0'
+const VERSION = '0.4.1'
 const TIMEOUT_MS = 10_000
 
 function defaultDataDir(): string {

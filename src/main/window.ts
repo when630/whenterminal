@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { THEME_BG, type Settings } from '@shared/keymap'
 import { IPC, type WindowMode } from '@shared/types'
+import { setRoundCorners } from './win-corners'
 
 // 앱 창 하나를 두 모양으로 쓴다.
 // - 드롭다운: 커서가 있는 화면의 위쪽 가운데에 붙어 내려온다(폭·높이는 화면의 %). 늘 위, 옮기기·가장자리 크기 조절 없음(높이는 렌더러 손잡이로)
@@ -12,8 +13,6 @@ import { IPC, type WindowMode } from '@shared/types'
 const isMac = process.platform === 'darwin'
 /** 머리 높이 44px의 세로 가운데 (신호등 12px) */
 const LIGHTS = { x: 16, y: 16 }
-/** 드롭다운 위쪽을 화면 위 바깥에 넣는 높이 (DIP): Windows 11 모서리 반지름 8 + 테두리 */
-const TUCK = 10
 
 /** 드롭다운 미끄러짐: 내려올 때는 빠르게 출발해 부드럽게 서고(--ease-out과 비슷), 올라갈 때는 천천히 출발해 빨라진다(빠른 퇴장) */
 const SLIDE_IN_MS = 220
@@ -97,10 +96,7 @@ export class AppWindow {
     })
     win.on('show', () => sendShown(!win.isMinimized()))
     win.on('restore', () => sendShown(win.isVisible()))
-    win.webContents.on('did-finish-load', () => {
-      sendShown(win.isVisible() && !win.isMinimized())
-      win.webContents.send(IPC.modeChanged, this.mode, this.tuck)
-    })
+    win.webContents.on('did-finish-load', () => sendShown(win.isVisible() && !win.isMinimized()))
     win.once('ready-to-show', () => {
       if (!startHidden) this.show()
     })
@@ -159,28 +155,13 @@ export class AppWindow {
     return !isMac && (this.settings().hideTaskbar || this.mode === 'dropdown')
   }
 
-  /** 드롭다운 위쪽을 화면 위 바깥에 넣은 높이 (렌더러가 그만큼 비운다, --dd-tuck) */
-  private tuck = 0
-
-  /**
-   * 드롭다운 자리: 커서가 있는 화면의 작업 영역 위쪽 가운데.
-   * Windows 11은 테 없는 창에도 네 모서리를 둥글게 하고 테두리를 그리는데, 화면 위에 붙은 판은 위 모서리·위 테두리가 필요 없다.
-   * roundedCorners는 창을 만들 때만 정해져 일반 창(둥근 모서리)과 한 창으로 같이 쓸 수 없으므로, 위쪽 TUCK만큼을 화면 위 바깥에 둔다.
-   * 작업 표시줄이 위에 있거나(그 위를 덮는다) 바로 위에 다른 모니터가 있으면(그쪽에 비친다) 넣지 않는다
-   */
+  /** 드롭다운 자리: 커서가 있는 화면의 작업 영역 위쪽 가운데 */
   private dropdownBounds(): Rectangle {
     const s = this.settings()
-    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-    const area = display.workArea
+    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
     const width = Math.round((area.width * s.dropdownWidth) / 100)
     const height = Math.round((area.height * (this.heightOverride ?? s.dropdownHeight)) / 100)
-    const b = { x: area.x + Math.round((area.width - width) / 2), y: area.y, width, height }
-    const tuck = !isMac && area.y === display.bounds.y && !this.monitorAbove(b) ? TUCK : 0
-    if (tuck !== this.tuck) {
-      this.tuck = tuck
-      this.win?.webContents.send(IPC.modeChanged, this.mode, tuck)
-    }
-    return { ...b, y: b.y - tuck, height: b.height + tuck }
+    return { x: area.x + Math.round((area.width - width) / 2), y: area.y, width, height }
   }
 
   /** 모양에 맞춰 창 속성·자리를 바꾼다 */
@@ -207,7 +188,9 @@ export class AppWindow {
       win.setBounds({ ...win.getBounds(), width: 1280, height: 800 })
       win.center()
     }
-    win.webContents.send(IPC.modeChanged, this.mode, this.tuck)
+    // 드롭다운은 화면 위에 붙어 내려오는 판이라 모서리를 둥글게 하지 않는다 (Windows 11, win-corners.ts)
+    setRoundCorners(win, !dropdown)
+    win.webContents.send(IPC.modeChanged, this.mode)
   }
 
   setMode(mode: WindowMode): void {

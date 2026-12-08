@@ -30,6 +30,7 @@ export type ActionId =
   | 'nextCommand'
   | 'copyOutput'
   | 'rerunCommand'
+  | 'shortcuts'
 
 export type ActionScope = 'system' | 'app'
 
@@ -66,6 +67,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'toggleSidebar', label: 'Show / hide sidebar', scope: 'app', default: 'Ctrl+Alt+B' },
   { id: 'addProject', label: 'Add project', scope: 'app', default: '' },
   { id: 'openSettings', label: 'Settings', scope: 'app', default: 'Ctrl+,' },
+  // Ctrl+기호는 Ctrl+, 처럼 예외로 둔다 (셸의 Ctrl+/ = ^_ readline 되돌리기는 앱이 가져간다)
+  { id: 'shortcuts', label: 'Keyboard shortcuts', scope: 'app', default: 'Ctrl+/' },
 ]
 
 export type Keymap = Record<ActionId, string>

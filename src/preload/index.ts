@@ -72,7 +72,7 @@ const api: Api = {
   onSettings: (cb: (s: Settings) => void): Off => on(IPC.settingsChanged, cb),
   onUpdate: (cb: (s: UpdateState) => void): Off => on(IPC.updateState, cb),
   onWindowShown: (cb: (shown: boolean) => void): Off => on(IPC.windowShown, cb),
-  onMode: (cb: (mode: WindowMode, tuck: number) => void): Off => on(IPC.modeChanged, cb),
+  onMode: (cb: (mode: WindowMode) => void): Off => on(IPC.modeChanged, cb),
   onNavigate: (cb: (tabId: string) => void): Off => on(IPC.navigate, cb),
   onOpenSettings: (cb: () => void): Off => on(IPC.openSettings, cb),
 }

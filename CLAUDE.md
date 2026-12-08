@@ -20,9 +20,9 @@
 ## 구조
 
 - `src/shared/types.ts` — 공용 타입·IPC 채널. 새 IPC는 여기 → `src/main/index.ts` → `src/shared/api.ts`(렌더러가 보는 모양) → `src/preload/index.ts` 순서로
-- `src/shared/keymap.ts` — 동작(`ACTIONS`)·기본 키·설정 타입. 앱 키는 Ctrl+Shift / Ctrl+Alt / Ctrl+Tab만 (Ctrl+글자는 셸 것)
+- `src/shared/keymap.ts` — 동작(`ACTIONS`)·기본 키·설정 타입. 앱 키는 Ctrl+Shift / Ctrl+Alt / Ctrl+Tab만 (Ctrl+글자는 셸 것). 예외는 Ctrl+기호 `Ctrl+,`(설정)·`Ctrl+/`(단축키 도움말 `ShortcutsHelp.tsx`, 셸의 ^_는 앱이 가져간다)
 - `src/main/index.ts` — 앱 시작·IPC·전역 호출 키·트레이·macOS 메뉴
-- `src/main/window.ts` — 창 하나를 두 모양으로: 드롭다운(커서가 있는 화면 위쪽 가운데, 늘 위, 작업 표시줄에서 빼고, 높이는 렌더러 아래 손잡이) / 일반 창(자리는 `window.json`). 숨기기는 포커스를 원래 창에 돌려주는 `hide()` 한 곳
+- `src/main/window.ts` — 창 하나를 두 모양으로: 드롭다운(커서가 있는 화면 위쪽 가운데, 늘 위, 작업 표시줄에서 빼고, 높이는 렌더러 아래 손잡이) / 일반 창(자리는 `window.json`). Windows 11 모서리는 드롭다운만 각지게: `roundedCorners`는 만들 때만 정해져 koffi(FFI)로 `DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE)`를 `applyMode`에서 부른다(`win-corners.ts`, 창 위쪽을 화면 밖으로 올리는 방법은 whendesk처럼 위쪽을 잡는 막대가 있으면 못 써서 버렸다). 창 테두리는 OS가 그리므로 CSS로 또 그리지 않는다. 숨기기는 포커스를 원래 창에 돌려주는 `hide()` 한 곳
 - `src/main/store.ts` — `userData/terminal.json`: 프로젝트·탭 구성만 (셸 출력은 저장하지 않음). Home 프로젝트(`HOME_PROJECT_ID`)는 지울 수 없다
 - `src/main/pty.ts` — 탭 하나 = node-pty 셸 하나(tabId). 셸 찾기(`availableShells`), 끝 20만 자 출력(`output.ts` `OutputLog`: 렌더러를 새로 고치면 다시 그림, MCP `read_tab`은 지금까지 나온 글자 수 `cursor`로 새로 나온 것만). Windows는 `killTree`(`taskkill /T /F`)로 끝낸다. 셸 통합(`shell-integration.ts`, whencode에서 가져옴)을 붙여 띄우고 출력에서 OSC 133 표시(A·B·C·D;종료 코드)를 위치와 함께 적는다(`marksSince`·`rawRange`, MCP `run_command`가 끝남·종료 코드·출력 범위에 쓴다). 사람 입력 시각(`sinceHuman`)은 터미널 자동 응답(커서 위치 등, `AUTO_REPLY`)을 세지 않는다
 - `src/main/services.ts` — 서비스(늘 켜 두는 프로세스, 정의는 프로젝트의 `services`, 앱 데이터에만). **pty가 아니라 파이프로 띄운다**: ConPTY는 화면 크기가 바뀔 때마다 보이는 화면을 다시 보내 로그에 같은 줄이 쌓였다(MCP 로그가 실제와 달라짐). 색은 `FORCE_COLOR=1`, 버퍼링은 `PYTHONUNBUFFERED=1`, 입력은 stdin, 화면 xterm은 `convertEol`. Windows `cmd /d /s /c "…"`, 그 밖은 `$SHELL -l -c`(묶음째 끝내려고 detached). 포트가 열리면 RUNNING, on-crash면 1·5·15초로 세 번 다시 띄우고 CRASHED(60초 잘 돌면 횟수 0), 오류 패턴(대소문자 무시)에 처음 걸리면 alert + 알림. 화면 출력은 셸과 같은 `pty:data` 길에 id `svc:서비스 ID`(`serviceTermId`)로
@@ -52,6 +52,6 @@
 - 반복 애니메이션은 transform·opacity만. `el.animate()`로 건 무한 반복·`fill: 'forwards'` 애니메이션은 요소가 사라질 때 꼭 `cancel()` (안 하면 화면 전체가 메모리에 남는다)
 - 창은 숨겨도 그리기를 멈추지 않게(`backgroundThrottling: false`) 하고, 숨은 동안 도는 것은 앱이 스스로 멈춘다
 - Windows에서 셸을 끝낼 때는 `taskkill /T /F`로 프로세스 트리째. node-pty `kill()`만 하면 셸·conhost가 남는다
-- node-pty는 `asarUnpack`에 넣고 `npmRebuild: false` (켜 두면 소스 빌드를 시도하다 실패한다)
+- node-pty·koffi(`node_modules/koffi`·`@koromix/*`, 미리 빌드된 바이너리가 플랫폼별 선택 의존성)는 `asarUnpack`에 넣고 `npmRebuild: false` (켜 두면 소스 빌드를 시도하다 실패한다). koffi 설치 스크립트는 npm이 막아도 된다(바이너리를 `@koromix/koffi-<플랫폼>`에서 바로 찾는다)
 - 로컬 통로(MCP·덱)는 127.0.0.1만, Host·Origin을 확인해 웹 페이지가 부르지 못하게 한다
 - 렌더러에서만 쓰는 패키지는 devDependencies에 둔다 (번들에 들어가므로)

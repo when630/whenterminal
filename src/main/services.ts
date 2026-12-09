@@ -16,7 +16,7 @@ import type { ProjectStore } from './store'
 // - 포트가 있으면 열릴 때 RUNNING, 없으면 띄우자마자 RUNNING
 // - restart: on-crash면 사람이 끄지 않았는데 끝났을 때 1·5·15초 간격으로 세 번까지 다시 띄우고, 그래도 끝나면 CRASHED.
 //   60초 넘게 잘 돌면 횟수를 0으로 되돌린다
-// - 오류 패턴(대소문자 무시)이 출력 줄에 나오면 alert. 보면(clearAlert) 지운다. 알림은 alert가 없을 때 처음 걸린 한 번만
+// - 오류 패턴(smart case: 대문자가 있으면 대소문자를 가린다)이 출력 줄에 나오면 alert. 보면(clearAlert) 지운다. 알림은 alert가 없을 때 처음 걸린 한 번만
 //   (경고에서 오류로 올라가면 한 번 더). 판정은 @shared/log-level: 'WARN … error'처럼 경고 표시가 오류 표시보다 앞에 오는 줄은
 //   경고라 설정 serviceAlertWarnings가 켜져 있을 때만 alert
 // - 순서(after): 켤 때 앞 서비스가 RUNNING이 아니면 그것부터 켜고 WAITING(status starting + waiting)으로 기다렸다가 모두 RUNNING이면 띄운다.

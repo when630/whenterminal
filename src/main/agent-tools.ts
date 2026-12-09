@@ -1,4 +1,5 @@
 import type { Settings } from '@shared/keymap'
+import { compileErrorPattern } from '@shared/log-level'
 import { PROMPT_END, toLines } from '@shared/text'
 import type { McpLogEntry, Project, ServiceDef, TabDef, TerminalShell } from '@shared/types'
 import { existsSync, statSync } from 'node:fs'
@@ -273,7 +274,7 @@ export function agentRoutes(d: Deps): Record<string, PostRoute> {
       const errorPattern = str(b.errorPattern)
       if (errorPattern) {
         try {
-          new RegExp(errorPattern, 'i')
+          if (!compileErrorPattern(errorPattern)) throw new Error('bad pattern')
         } catch {
           throw new Error(`errorPattern이 정규식이 아니에요: ${errorPattern}`)
         }

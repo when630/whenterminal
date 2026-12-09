@@ -9,7 +9,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import * as z from 'zod/v4'
 
-const VERSION = '0.5.0'
+const VERSION = '0.5.1'
 const TIMEOUT_MS = 10_000
 /** run_command·wait_for_* 최대 기다리기 (초) */
 const RUN_MAX_S = 600
@@ -273,7 +273,7 @@ server.registerTool(
       env: z.record(z.string(), z.string()).optional().describe('더할 환경 변수'),
       restart: z.enum(['on-crash', 'never']).optional().describe('끝나 버렸을 때 다시 띄우기 (기본 on-crash: 1·5·15초로 세 번)'),
       autostart: z.boolean().optional().describe('앱을 켤 때 띄우기 (기본 false)'),
-      errorPattern: z.string().optional().describe('출력에 나오면 알리는 정규식 (대소문자 무시)'),
+      errorPattern: z.string().optional().describe('출력에 나오면 알리는 정규식. 대문자가 있으면 대소문자를 가린다(smart case, 예: ERROR는 로그 수준 표시만). 늘 무시하려면 앞에 (?i)'),
       after: z.array(z.string()).optional().describe('먼저 RUNNING이어야 하는 같은 프로젝트 서비스 이름들 (켤 때 그것부터 켜고 기다린다). 빈 배열이면 없앤다'),
       start: z.boolean().optional().describe('정의한 뒤 바로 켜기'),
     }),

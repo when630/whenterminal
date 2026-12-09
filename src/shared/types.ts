@@ -60,7 +60,7 @@ export interface ServiceDef {
   autostart: boolean
   /** 끝나 버렸을 때: on-crash면 1·5·15초 간격으로 세 번까지 다시 띄운다 */
   restart: 'never' | 'on-crash'
-  /** 출력에 나오면 알리는 정규식 (대소문자 무시) */
+  /** 출력에 나오면 알리는 정규식. smart case: 대문자가 있으면 대소문자를 가린다, (?i)로 시작하면 늘 무시 (@shared/log-level compileErrorPattern) */
   errorPattern?: string
   /** 먼저 RUNNING이어야 하는 같은 프로젝트 서비스 id들. 켤 때 안 돌고 있으면 그것부터 켜고 기다린다 */
   after?: string[]

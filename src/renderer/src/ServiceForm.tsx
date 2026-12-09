@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ServiceDef } from '@shared/types'
+import { compileErrorPattern } from '@shared/log-level'
 import { XIcon } from './icons'
 import { IS_MAC } from './keys'
 
@@ -59,7 +60,7 @@ export function ServiceForm({ projectId, projectPath, services, initial, onClose
     if (p !== undefined && !(Number.isInteger(p) && p > 0 && p < 65536)) return setError('포트는 1~65535 숫자예요')
     if (pattern.trim()) {
       try {
-        new RegExp(pattern.trim(), 'i')
+        if (!compileErrorPattern(pattern)) throw new Error('bad pattern')
       } catch {
         return setError('오류 패턴이 정규식으로 읽히지 않아요')
       }
@@ -132,7 +133,7 @@ export function ServiceForm({ projectId, projectPath, services, initial, onClose
           {field('Command', cmd, setCmd, { placeholder: 'npm run dev', mono: true, note: IS_MAC ? '로그인 셸로 돌려요' : 'cmd /c로 돌려요' })}
           {field('Folder', cwd, setCwd, { placeholder: '(project folder)', mono: true, note: `비우면 ${projectPath}. 상대 경로는 그 아래` })}
           {field('Port', port, setPort, { placeholder: '5173', mono: true, note: '열리면 RUNNING으로 봐요. 비우면 띄우자마자 RUNNING' })}
-          {field('Error pattern', pattern, setPattern, { placeholder: '(?i)error|unhandled', mono: true, note: '출력 줄에 나오면 빨강으로 알려요 (대소문자 무시)' })}
+          {field('Error pattern', pattern, setPattern, { placeholder: 'ERROR|Exception', mono: true, note: '출력 줄에 나오면 빨강으로 알려요. 대문자가 있으면 대소문자를 가려요 (늘 무시하려면 앞에 (?i))' })}
           <label className="form-row">
             <span className="form-label">Environment</span>
             <textarea className="field mono area" value={env} placeholder={'PORT=5173\nNODE_ENV=development'} onChange={(e) => setEnv(e.target.value)} rows={3} />

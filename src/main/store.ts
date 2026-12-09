@@ -1,5 +1,6 @@
 import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { compileErrorPattern } from '@shared/log-level'
 import { writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -49,7 +50,7 @@ export function sanitizeService(raw: unknown): ServiceDef | null {
   let pattern = typeof s.errorPattern === 'string' && s.errorPattern.trim() ? s.errorPattern.trim() : undefined
   if (pattern) {
     try {
-      new RegExp(pattern, 'i')
+      if (!compileErrorPattern(pattern)) throw new Error('bad pattern')
     } catch {
       pattern = undefined
     }

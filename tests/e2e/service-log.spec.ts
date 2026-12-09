@@ -16,6 +16,7 @@ test.beforeAll(async () => {
         services: [
           { id: 'lv', name: 'levels', cmd: `node "${join(FIXTURES, 'svc-levels.cjs')}"`, autostart: true, restart: 'never' },
           { id: 'wn', name: 'warns', cmd: `node "${join(FIXTURES, 'svc-warn.cjs')}"`, autostart: true, restart: 'never', errorPattern: 'error' },
+          { id: 'tc', name: 'tomcat', cmd: `node "${join(FIXTURES, 'svc-tomcat.cjs')}"`, autostart: true, restart: 'never', errorPattern: 'ERROR|APPLICATION FAILED TO START' },
         ],
       }),
     ],
@@ -66,4 +67,15 @@ test('WARN이 앞인 줄은 오류 패턴에 걸려도 alert가 아니다 (설�
   await expect.poll(async () => (await rows(a)).join('\n'), { timeout: 10_000 }).toContain('pool ready')
   expect((await warns()).alert).toBeUndefined()
   await expect(page.locator('.xterm-decoration.log-line.warn')).toHaveCount(1)
+})
+
+test('오류 패턴은 smart case: ERROR는 INFO 줄·소문자 error 줄에 걸리지 않는다', async () => {
+  const { page } = a
+  const tomcat = async (): Promise<{ alert?: { line: string } }> =>
+    (await page.evaluate(async () => (await window.api.serviceStates()).find((s: { id: string }) => s.id === 'tc'))) as never
+  await page.locator('.svc-row', { hasText: 'tomcat' }).click()
+  await expect.poll(async () => (await rows(a)).join('\n'), { timeout: 10_000 }).toContain('Application run failed')
+  // 알림은 ERROR 줄 하나에만 (그 전의 INFO·Note 줄은 걸리지 않았다)
+  await expect.poll(async () => (await tomcat()).alert?.line ?? '').toContain('Application run failed')
+  await expect(page.locator('.xterm-decoration.log-line.error')).toHaveCount(1)
 })

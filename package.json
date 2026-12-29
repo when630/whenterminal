@@ -78,6 +78,25 @@
       "identity": "-",
       "hardenedRuntime": false
     },
+    "dmg": {
+      "title": "${productName}",
+      "background": "build/dmg-background.tiff",
+      "iconSize": 112,
+      "iconTextSize": 13,
+      "contents": [
+        {
+          "x": 170,
+          "y": 222,
+          "type": "file"
+        },
+        {
+          "x": 470,
+          "y": 222,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    },
     "win": {
       "target": [
         {
